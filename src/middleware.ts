@@ -11,10 +11,15 @@ const PUBLIC_EXACT_PATHS = new Set([
   '/favicon.ico',
 ]);
 
+// Routes that enforce their own multi-mode authentication inside the Route Handler
+// (e.g., session cookie OR X-App-Pin OR Bearer CAPTURE_API_TOKEN with rate limiting).
+const SELF_AUTH_API_PATHS = new Set(['/api/capture']);
+
 const PUBLIC_PREFIXES = ['/_next/', '/icons/'];
 
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_EXACT_PATHS.has(pathname)) return true;
+  if (SELF_AUTH_API_PATHS.has(pathname)) return true;
   return PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 

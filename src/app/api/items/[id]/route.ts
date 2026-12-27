@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/guard';
 import { getServerEnv } from '@/lib/env';
 import { createSignedMediaUrl, getSupabaseAdmin } from '@/lib/supabase/server';
-import type { ItemRow, PhotoView, SourceRow } from '@/types/database';
+import type { ClaimRow, ItemRow, PhotoView, SourceRow } from '@/types/database';
 
 const uuidSchema = z.string().uuid();
 
@@ -69,11 +69,33 @@ export async function GET(
   }
 
   const urlSources = typedSources.filter((s) => s.type === 'url');
+  const captureSources = typedSources.filter((s) =>
+    ['shortcut', 'text', 'screenshot', 'playwright'].includes(s.type)
+  );
+
+  const { data: claimsData } = await supabase
+    .from('claims')
+    .select('*')
+    .eq('item_id', id)
+    .order('created_at', { ascending: true });
+
+  const screenshotUrls: Record<string, string> = {};
+  for (const src of captureSources) {
+    if (src.storage_path) {
+      const signed = await createSignedMediaUrl(src.storage_path);
+      if (signed) {
+        screenshotUrls[src.id] = signed;
+      }
+    }
+  }
 
   return NextResponse.json({
     item: item as ItemRow,
     photos,
     urlSources,
+    captureSources,
+    screenshotUrls,
+    claims: (claimsData ?? []) as ClaimRow[],
   });
 }
 

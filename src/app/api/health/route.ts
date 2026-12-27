@@ -6,10 +6,12 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: 'flipdesk',
-    phase: 1,
+    phase: 2,
     configured: {
       auth: env.hasAuthConfig,
       supabase: env.hasSupabaseConfig,
+      gemini: env.hasGeminiConfig,
+      captureToken: Boolean(env.captureApiToken),
     },
   });
 }

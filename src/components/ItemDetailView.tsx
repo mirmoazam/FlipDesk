@@ -10,20 +10,31 @@ import {
   ExternalLink,
   Trash2,
   ImageOff,
+  Sparkles,
+  CheckCircle2,
+  CircleDashed,
 } from 'lucide-react';
 import {
   CONDITION_LABELS,
   STATUS_LABELS,
+  type ClaimRow,
   type ItemRow,
   type PhotoView,
   type SourceRow,
 } from '@/types/database';
 import { formatBytes } from '@/lib/client/image-processor';
+import {
+  FIELD_LABELS,
+  evaluateMarketplaceReadiness,
+} from '@/lib/marketplace-fields';
 
 interface ItemDetailPayload {
   item: ItemRow;
   photos: PhotoView[];
   urlSources: SourceRow[];
+  captureSources: SourceRow[];
+  screenshotUrls: Record<string, string>;
+  claims: ClaimRow[];
 }
 
 export function ItemDetailView({ id }: { id: string }) {
@@ -52,6 +63,9 @@ export function ItemDetailView({ id }: { id: string }) {
           item: json.item,
           photos: json.photos ?? [],
           urlSources: json.urlSources ?? [],
+          captureSources: json.captureSources ?? [],
+          screenshotUrls: json.screenshotUrls ?? {},
+          claims: json.claims ?? [],
         });
       } catch {
         if (active) setError('Network error while loading item.');
@@ -114,8 +128,9 @@ export function ItemDetailView({ id }: { id: string }) {
     );
   }
 
-  const { item, photos, urlSources } = data;
+  const { item, photos, urlSources, captureSources, screenshotUrls, claims } = data;
   const title = item.label || 'Untitled item';
+  const readiness = evaluateMarketplaceReadiness(item, claims, photos.length);
 
   return (
     <div className="space-y-5 pb-safe">
@@ -242,6 +257,194 @@ export function ItemDetailView({ id }: { id: string }) {
           ))}
         </section>
       )}
+
+      {/* eBay Canada & Facebook Marketplace Prep Checklist */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              eBay &amp; Marketplace Prep
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Checks what’s already captured vs still missing (your inspection always overrides
+              condition &amp; accessories).
+            </p>
+          </div>
+          {readiness.conflictCount > 0 && (
+            <span className="shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800">
+              {readiness.conflictCount} conflict{readiness.conflictCount === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[readiness.ebay, readiness.facebook].map((platform) => (
+            <div
+              key={platform.platform}
+              className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">{platform.title}</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Condition: <span className="font-medium text-slate-700">{platform.conditionLabel}</span>
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    platform.coreReady === platform.coreTotal
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {platform.coreReady}/{platform.coreTotal} core
+                </span>
+              </div>
+
+              <ul className="mt-2.5 space-y-1 text-[11px]">
+                {platform.checks.map((chk) => (
+                  <li key={chk.id} className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 ${
+                        chk.satisfied ? 'text-slate-800' : 'text-slate-500'
+                      }`}
+                    >
+                      {chk.satisfied ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      ) : (
+                        <CircleDashed
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            chk.importance === 'core' ? 'text-amber-500' : 'text-slate-300'
+                          }`}
+                        />
+                      )}
+                      <span>{chk.label}</span>
+                    </span>
+                    {!chk.satisfied && (
+                      <span
+                        className={`text-[10px] font-medium ${
+                          chk.importance === 'core' ? 'text-amber-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {chk.importance === 'core' ? 'needed' : 'optional'}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Phase 2: Extracted Claims & Captured Sources */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Extracted Claims ({claims.length})
+          </h2>
+          <Link
+            href={`/capture/source?item_id=${encodeURIComponent(item.id)}${
+              item.source_url ? `&url=${encodeURIComponent(item.source_url)}` : ''
+            }`}
+            className="inline-flex items-center gap-1 rounded-full bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Add Source
+          </Link>
+        </div>
+
+        {claims.length === 0 ? (
+          <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+            No claims extracted yet. Paste product text, share from Safari, or upload a screenshot
+            to extract quote-verified specs.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {claims.map((claim) => (
+              <li
+                key={claim.id}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wide text-slate-500">
+                    {FIELD_LABELS[claim.field] || claim.field}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      claim.status === 'conflict'
+                        ? 'bg-red-100 text-red-800'
+                        : claim.status === 'approved'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : claim.status === 'rejected'
+                            ? 'bg-slate-200 text-slate-500'
+                            : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {claim.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm font-medium text-slate-900">{claim.value}</p>
+                <blockquote className="mt-1.5 border-l-2 border-brand-400 pl-2 text-[11px] italic text-slate-600">
+                  “{claim.evidence_quote}”
+                </blockquote>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {captureSources.length > 0 && (
+          <div className="space-y-2 border-t border-slate-100 pt-3">
+            <h3 className="text-xs font-semibold text-slate-600">
+              Captured Sources ({captureSources.length})
+            </h3>
+            {captureSources.map((src) => (
+              <div
+                key={src.id}
+                className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-800">
+                    {src.page_title || src.type}
+                  </span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                    {src.type} · {src.capture_status}
+                  </span>
+                </div>
+                {src.url && (
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-[11px] text-brand-700 hover:underline"
+                  >
+                    {src.url}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                )}
+                {src.last_error && (
+                  <p className="mt-1 text-[11px] text-red-600">{src.last_error}</p>
+                )}
+                {screenshotUrls[src.id] && (
+                  <a
+                    href={screenshotUrls[src.id]}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 block overflow-hidden rounded-lg border border-slate-200"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={screenshotUrls[src.id]}
+                      alt="Captured screenshot"
+                      className="max-h-40 w-full object-contain bg-slate-50"
+                    />
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

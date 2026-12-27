@@ -30,6 +30,21 @@ export type CaptureStatus =
   | 'extracted'
   | 'failed';
 
+export type ClaimStatus = 'pending' | 'approved' | 'rejected' | 'conflict';
+
+export interface ClaimRow {
+  id: string;
+  item_id: string;
+  source_id: string;
+  field: string;
+  value: string;
+  evidence_quote: string;
+  confidence: number | null;
+  status: ClaimStatus;
+  overridden_by_user: boolean;
+  created_at: string;
+}
+
 export interface ItemRow {
   id: string;
   label: string | null;

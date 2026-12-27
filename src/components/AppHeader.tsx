@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { LogOut, Plus, Package } from 'lucide-react';
+import { LogOut, Plus, Package, FileText } from 'lucide-react';
 
 interface AppHeaderProps {
   active?: 'items' | 'capture';
@@ -37,6 +37,14 @@ export function AppHeader({ active = 'items' }: AppHeaderProps) {
         </Link>
 
         <div className="flex items-center gap-2">
+          <Link
+            href="/capture/source"
+            aria-label="Extract from source text or screenshot"
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Extract</span>
+          </Link>
           {active !== 'capture' && (
             <Link
               href="/capture"
