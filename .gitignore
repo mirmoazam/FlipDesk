@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Next.js
+/.next/
+/out/
+/build
+
+# Testing & coverage
+/coverage
+
+# Env files & local secrets (never commit real secrets)
+.env
+.env*.local
+!.env.example
+.env - Copy.example
+supabase postgres key.txt
+
+# Misc
+.DS_Store
+*.pem
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.vercel
+*.tsbuildinfo
+next-env.d.ts
