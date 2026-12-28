@@ -521,7 +521,7 @@ export function ItemDetailView({ id }: { id: string }) {
   async function handleDelete() {
     if (deleting) return;
     const live = data?.listings.some((l) => l.status === 'posted')
-      ? ' Its listings will STAY LIVE on the selling sites. To remove those, cancel and use "Delete from all platforms" in the Listings tab first.'
+      ? ' Its listings will STAY LIVE on the selling sites. To remove those, cancel and use "Delete listing" in the Listings tab first.'
       : '';
     const confirmed = window.confirm(
       `Delete this item and its private photos permanently from FlipDesk?${live}`

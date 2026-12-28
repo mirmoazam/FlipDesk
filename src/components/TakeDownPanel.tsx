@@ -4,13 +4,15 @@ import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Trash2 } from 'lucide-react';
 import { PLATFORM_LABELS, type ListingPlatform, type ListingRow } from '@/types/database';
 
+const PLATFORMS: ListingPlatform[] = ['ebay', 'website', 'facebook'];
+
 interface TakeDownResult {
   platform: ListingPlatform;
   ok: boolean;
   message: string;
 }
 
-/** Deletes this item's listings from every site. The item stays in FlipDesk. */
+/** Deletes this item's listings from the sites the user ticks. The item stays in FlipDesk. */
 export function TakeDownPanel({
   itemId,
   listings,
@@ -24,14 +26,21 @@ export function TakeDownPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<TakeDownResult[]>([]);
+  // Nothing is ticked to begin with, so a stray tap deletes nothing.
+  const [selected, setSelected] = useState<ListingPlatform[]>([]);
+  const [facebookPending, setFacebookPending] = useState(false);
 
-  const onSites = listings.filter(
-    (l) =>
-      l.platform !== 'facebook' &&
-      (l.status === 'posted' || l.item_specifics._ebay_listing_id || l.item_specifics._woo_product_id)
-  );
-  const onFacebook = listings.some((l) => l.platform === 'facebook' && l.status === 'posted');
-  if (onSites.length === 0 && !onFacebook && results.length === 0) return null;
+  const onSite = (platform: ListingPlatform) =>
+    listings.some(
+      (l) =>
+        l.platform === platform &&
+        (l.status === 'posted' ||
+          Boolean(l.item_specifics._ebay_listing_id || l.item_specifics._woo_product_id))
+    );
+  const available = PLATFORMS.filter(onSite);
+  const chosen = available.filter((p) => selected.includes(p));
+  const facebookStep = facebookPending && available.includes('facebook');
+  if (available.length === 0 && results.length === 0) return null;
 
   async function takeDown(platforms: ListingPlatform[]) {
     setBusy(true);
@@ -44,6 +53,8 @@ export function TakeDownPanel({
       const json = (await res.json().catch(() => ({}))) as { error?: string; results?: TakeDownResult[] };
       if (!res.ok || !json.results) throw new Error(json.error ?? 'Could not delete the listings.');
       const next = json.results;
+      // A site that failed stays ticked, ready to try again.
+      setSelected((prev) => prev.filter((p) => !next.some((n) => n.ok && n.platform === p)));
       setResults((prev) => [...prev.filter((r) => !next.some((n) => n.platform === r.platform)), ...next]);
       await onUpdated();
     } catch (err) {
@@ -53,12 +64,16 @@ export function TakeDownPanel({
     }
   }
 
-  function deleteEverywhere() {
-    const names = onSites.map((l) => PLATFORM_LABELS[l.platform]).join(' and ');
-    const facebook = onFacebook ? ' You will delete the Facebook one yourself in the next step.' : '';
-    if (window.confirm(`Delete this listing from ${names}? Buyers will no longer see it.${facebook}`)) {
-      void takeDown(['ebay', 'website']);
+  function deleteSelected() {
+    const sites = chosen.filter((p) => p !== 'facebook');
+    const facebook = chosen.includes('facebook');
+    if (sites.length > 0) {
+      const names = sites.map((p) => PLATFORM_LABELS[p]).join(' and ');
+      const note = facebook ? ' You will delete the Facebook one yourself in the next step.' : '';
+      if (!window.confirm(`Delete this listing from ${names}? Buyers will no longer see it.${note}`)) return;
+      void takeDown(sites);
     }
+    setFacebookPending(facebook);
   }
 
   return (
@@ -66,20 +81,50 @@ export function TakeDownPanel({
       <div>
         <h2 className="text-sm font-semibold text-slate-900">Delete listing</h2>
         <p className="text-xs text-slate-500">
-          Removes it from every site. The item, photos and text stay in FlipDesk.
+          Tick where to remove it. The item, photos and text stay in FlipDesk.
         </p>
       </div>
 
-      {onSites.length > 0 && (
-        <button
-          type="button"
-          onClick={deleteEverywhere}
-          disabled={busy}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-red-600 py-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-        >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-          Delete from all platforms
-        </button>
+      {available.length > 0 && (
+        <>
+          <fieldset disabled={busy} className="space-y-1">
+            <legend className="sr-only">Platforms to delete from</legend>
+            {available.map((p) => (
+              <label key={p} className="flex items-center gap-2.5 py-1.5 text-sm text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(p)}
+                  onChange={(ev) =>
+                    setSelected((prev) => (ev.target.checked ? [...prev, p] : prev.filter((x) => x !== p)))
+                  }
+                  className="h-4 w-4 accent-red-600"
+                />
+                {PLATFORM_LABELS[p]}
+              </label>
+            ))}
+          </fieldset>
+          <div className="flex gap-2">
+            {available.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setSelected(chosen.length === available.length ? [] : available)}
+                disabled={busy}
+                className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
+              >
+                {chosen.length === available.length ? 'Clear' : 'Select all'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={deleteSelected}
+              disabled={busy || chosen.length === 0}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 py-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              Delete from selected platforms
+            </button>
+          </div>
+        </>
       )}
 
       {results.map((r) => (
@@ -99,7 +144,7 @@ export function TakeDownPanel({
         </p>
       ))}
 
-      {onFacebook && (
+      {facebookStep && (
         <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
           <p>
             <strong>Facebook:</strong> only you can delete this one. Open your listings, delete it
