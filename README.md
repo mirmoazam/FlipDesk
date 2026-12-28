@@ -1,8 +1,8 @@
-# FlipDesk (Phase 3)
+# FlipDesk (Phase 4 — Complete)
 
 A mobile-first **Next.js (App Router) PWA** in TypeScript for a personal reselling experiment in **Canada (CAD)**. Built for **Vercel** deployment with **Supabase** Postgres and private photo storage.
 
-> **Build status:** Phases 1–3 complete (PWA + Supabase + private storage + rate-limited PIN auth, `/api/capture` + Gemini structured extraction + eBay/Marketplace prep + iOS Shortcut, and standalone local Playwright visible-Chromium worker). Phase 4 (review/listing generator/dashboard/CSV) will follow after testing and go-ahead.
+> **Build status:** All 4 phases complete — PWA + Supabase + private storage + rate-limited PIN auth, `/api/capture` + Gemini quote-verified extraction + iOS Shortcut, local Playwright visible-Chromium worker, and review/conflict resolution + approved-facts-only eBay (≤80-char) & Facebook Marketplace listings + Save/Share Photos (with Amazon fallback) + status dashboard + CSV export.
 
 ---
 
@@ -244,3 +244,36 @@ npm start                   # Keep polling serially (Ctrl+C exits cleanly)
 5. Note: In **eBay & Marketplace Prep** on `/items/[id]`, see the readiness checklist update automatically as new facts (Brand, Model, Weight, Dimensions, Items Included, Retail Price Seen CAD) are captured!
 
 Once Phase 3 passes your checks, give the go-ahead for **Phase 4** (review screen with approve/reject & conflict resolution, approved-facts-only eBay ≤80-char + FB Marketplace listing generator, copy buttons, Save/Share Photos with Amazon fallback, dashboard, and CSV export).
+
+---
+
+## 8. Phase 4 — Review, Approved-Facts Listings, Photo Share, Dashboard & CSV
+
+### Features
+- **Review & Inspection Overrides (`/items/[id]` → Review tab):**
+  - Editable **Your Inspection** panel (label, condition, notes, missing items, suggested CAD estimate, status, sold CAD price). Always overrides extracted claims for condition and accessories.
+  - Every extracted claim shows its **source type**, **verbatim quote**, and status.
+  - **Conflict resolution:** Side-by-side cards for disagreeing single-valued claims with one-tap **Use This & Reject Others**.
+  - **Approve / Edit / Reject** individually or **Approve Pending** (skips conflicts).
+  - Syncs the `products` snapshot strictly from approved facts + user inspection overrides.
+- **Listing Generator (`/items/[id]` → Listings tab):**
+  - Strictly generated from **approved facts only** (button stays disabled until at least one claim is approved).
+  - **eBay Canada:** Title hard-capped at **80 characters** with live counter, Item Specifics table, structured description, **Estimate** badge on suggested CAD price, editable + saveable, copy buttons for Title / Specifics / Description / Full.
+  - **Facebook Marketplace:** Local-Canada title + description, **Estimate** badge on suggested CAD price, copy buttons.
+  - **Save / Share Photos:** Native Web Share API (`navigator.share({ files })`) on iPhone Safari with download fallback. Uses **your uploaded photos first**; falls back to **Amazon reference photos only if no personal photos exist** (proxied server-side via `/api/items/[id]/photos/proxy` with strict Amazon CDN host allowlist).
+- **Status Dashboard (`/`) & CSV Export (`/api/export/csv`):**
+  - KPI counts for all 6 statuses (`captured`, `enriched`, `needs_review`, `ready`, `listed`, `sold`), total sold revenue (CAD), tap-to-filter status cards, search bar (label/notes/missing items/ASIN).
+  - One-tap **Export CSV** download (authenticated, formula-injection sanitized, includes approved brand/model/ASIN, estimates, sold CAD price, listing titles & statuses).
+
+### Phase 4 Testing Checklist
+1. Open your CarPlay item → **Review** tab:
+   - Edit condition/notes/missing items and click **Save** → confirms inspection overrides persist.
+   - Click **Approve Pending** (or approve/edit/reject individual claims) → confirms item status updates to `ready` and `products` row updates in Supabase.
+2. Open **Listings** tab → click **Generate Listings**:
+   - Confirm **eBay title ≤ 80 chars** with live counter, Item Specifics populated from approved facts only, and inspection overrides prominently shown in both descriptions.
+   - Confirm suggested CAD price is clearly labeled **Estimate**.
+   - Test **Copy Title**, **Copy Specifics**, **Copy Desc**, **Copy Full**, and **Save Edits**.
+   - Test **Save / Share Photos** (uses your uploaded photo; on an item with zero personal photos and `amazon_photo` refs, falls back cleanly).
+3. Open **Dashboard (`/`)**:
+   - Filter by status cards, search by ASIN/label/missing note.
+   - Click **Export CSV** and open the downloaded file to verify clean columns and CAD amounts.

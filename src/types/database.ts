@@ -45,6 +45,46 @@ export interface ClaimRow {
   created_at: string;
 }
 
+export interface ProductRow {
+  id: string;
+  item_id: string;
+  brand: string | null;
+  model: string | null;
+  category: string | null;
+  upc_or_asin: string | null;
+  specs: Record<string, string | string[]>;
+  condition: string | null;
+  missing_items: string | null;
+  approved_notes: string | null;
+  estimated_low_cad: number | null;
+  estimated_high_cad: number | null;
+  updated_at: string;
+}
+
+export type ListingPlatform = 'ebay' | 'facebook';
+export type ListingStatus = 'draft' | 'posted' | 'sold';
+
+export interface ListingRow {
+  id: string;
+  item_id: string;
+  platform: ListingPlatform;
+  title: string;
+  item_specifics: Record<string, string>;
+  description: string;
+  price_estimate_cad: number | null;
+  price_is_estimate: boolean;
+  status: ListingStatus;
+  external_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AmazonPhotoRef {
+  id: string;
+  url: string;
+  order: number;
+}
+
 export interface ItemRow {
   id: string;
   label: string | null;

@@ -6,7 +6,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: 'flipdesk',
-    phase: 3,
+    phase: 4,
     configured: {
       auth: env.hasAuthConfig,
       supabase: env.hasSupabaseConfig,
