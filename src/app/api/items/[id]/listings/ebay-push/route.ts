@@ -128,8 +128,9 @@ export async function POST(
         _ebay_category_id: parsed.data.category_id,
         _ebay_env: created.env,
       };
-      // A listing ID from the sandbox means nothing in production (and vice versa).
-      if (listing.item_specifics._ebay_env !== created.env) {
+      // A listing from the sandbox means nothing in production (and vice versa).
+      const envChanged = listing.item_specifics._ebay_env !== created.env;
+      if (envChanged) {
         delete updatedSpecifics._ebay_listing_id;
       }
 
@@ -139,6 +140,7 @@ export async function POST(
           item_specifics: updatedSpecifics,
           price_estimate_cad: parsed.data.confirmed_price_cad,
           price_is_estimate: false,
+          ...(envChanged ? { status: 'draft', external_url: null } : {}),
         })
         .eq('id', listing.id)
         .select('*')

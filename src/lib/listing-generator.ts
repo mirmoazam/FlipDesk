@@ -235,7 +235,7 @@ export function generateListingsFromApprovedFacts(
   const inclusion = inclusionLine(item);
   if (inclusion) ebayDescParts.push(inclusion);
   if (specLines.length > 0) {
-    ebayDescParts.push('', 'Approved Product Details:', ...specLines);
+    ebayDescParts.push('', 'Details:', ...specLines);
   }
   ebayDescParts.push(
     '',
