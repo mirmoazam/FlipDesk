@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { SalesSyncPanel } from '@/components/SalesSyncPanel';
 import {
   CONDITION_LABELS,
   STATUS_LABELS,
@@ -53,8 +54,8 @@ export function ItemsList() {
   const [statusFilter, setStatusFilter] = useState<ItemStatus | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  async function loadItems() {
-    setLoading(true);
+  async function loadItems(quiet = false) {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const res = await fetch('/api/items', { cache: 'no-store' });
@@ -161,6 +162,8 @@ export function ItemsList() {
 
   return (
     <div className="space-y-4">
+      <SalesSyncPanel onSynced={() => void loadItems(true)} />
+
       {/* Status Dashboard KPIs */}
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">

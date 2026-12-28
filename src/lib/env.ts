@@ -14,6 +14,10 @@ export function getServerEnv() {
     ? process.env.CAPTURE_API_TOKEN!.trim()
     : '';
 
+  const cronSecret = isReal(process.env.CRON_SECRET?.trim() ?? '')
+    ? process.env.CRON_SECRET!.trim()
+    : '';
+
   const ebayEnvRaw = (process.env.EBAY_ENV?.trim().toLowerCase() || 'sandbox');
   const ebayEnv: 'sandbox' | 'production' = ebayEnvRaw === 'production' ? 'production' : 'sandbox';
   const ebayMarketplaceId = process.env.EBAY_MARKETPLACE_ID?.trim() || 'EBAY_CA';
@@ -43,6 +47,7 @@ export function getServerEnv() {
     geminiApiKey,
     geminiModel,
     captureApiToken,
+    cronSecret,
     ebay: {
       env: ebayEnv,
       marketplaceId: ebayMarketplaceId,

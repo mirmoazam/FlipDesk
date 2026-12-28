@@ -14,6 +14,7 @@ interface WooProduct {
   permalink: string;
   images?: Array<{ id: number }>;
   stock_quantity?: number | null;
+  total_sales?: number;
 }
 
 class WooApiError extends Error {
@@ -96,13 +97,14 @@ async function findExistingProduct(sku: string, knownId?: string): Promise<WooPr
 export async function getWebsiteStock(
   sku: string,
   knownProductId?: string
-): Promise<{ productId: string; live: boolean; quantity: number } | null> {
+): Promise<{ productId: string; live: boolean; quantity: number; sold: number } | null> {
   const product = await findExistingProduct(sku, knownProductId);
   return product
     ? {
         productId: String(product.id),
         live: product.status === 'publish',
         quantity: product.stock_quantity ?? 0,
+        sold: Number(product.total_sales) || 0,
       }
     : null;
 }
@@ -114,6 +116,11 @@ export async function setWebsiteQuantity(productId: string, quantity: number): P
     stock_quantity: quantity,
     sold_individually: quantity === 1,
   });
+}
+
+/** Hides the product from buyers. It stays in WordPress as a draft. */
+export async function unpublishWebsiteProduct(productId: string): Promise<void> {
+  await wooJson<WooProduct>('PUT', `/products/${encodeURIComponent(productId)}`, { status: 'draft' });
 }
 
 /** Moves the product to the WordPress Trash (recoverable), never a permanent delete. */
@@ -128,7 +135,7 @@ export async function upsertWebsiteProduct(input: {
   descriptionHtml: string;
   priceCad: number;
   status: WebsiteProductStatus;
-  /** Stock for a new product. An existing product keeps its stock. */
+  /** Stock for a product that is not live yet. A live one keeps its stock. */
   quantity: number;
   categoryId?: number;
   attributes: Record<string, string>;
@@ -159,8 +166,8 @@ export async function upsertWebsiteProduct(input: {
     })),
     ...(input.categoryId ? { categories: [{ id: input.categoryId }] } : {}),
     ...(sendPhotos ? { images: input.photos.map((p) => ({ src: p.url, alt: input.title })) } : {}),
-    // Stock is only set on creation, so an update never restocks a sold item.
-    ...(existing
+    // A live product keeps its stock, so an update never restocks a sold item.
+    ...(existing?.status === 'publish'
       ? {}
       : {
           manage_stock: true,

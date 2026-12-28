@@ -409,7 +409,14 @@ async function nullOn404<T>(request: Promise<T>): Promise<T | null> {
 /** This SKU's offer and current stock on eBay, or null when eBay has no offer for it. */
 export async function getEbayStock(
   sku: string
-): Promise<{ offerId: string; live: boolean; quantity: number } | null> {
+): Promise<{
+  offerId: string;
+  live: boolean;
+  quantity: number;
+  listingId: string | null;
+  /** Units this listing has sold so far. */
+  sold: number;
+} | null> {
   const [offers, stock] = await Promise.all([
     nullOn404(
       ebayApiJson<{
@@ -417,7 +424,7 @@ export async function getEbayStock(
           offerId?: string;
           format?: string;
           status?: string;
-          listing?: { listingStatus?: string };
+          listing?: { listingId?: string; listingStatus?: string; soldQuantity?: number };
         }>;
       }>('GET', `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}`)
     ),
@@ -434,6 +441,8 @@ export async function getEbayStock(
     offerId: offer.offerId,
     live: offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED',
     quantity: stock?.availability?.shipToLocationAvailability?.quantity ?? 0,
+    listingId: offer.listing?.listingId ?? null,
+    sold: offer.listing?.soldQuantity ?? 0,
   };
 }
 

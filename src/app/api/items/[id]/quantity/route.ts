@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/guard';
 import { getEbayStock, setEbayQuantity } from '@/lib/ebay';
 import { getServerEnv } from '@/lib/env';
+import { soldSeen } from '@/lib/sales-sync';
 import { listingSku } from '@/lib/listing-push';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { itemQuantitySchema } from '@/lib/validation';
@@ -39,7 +40,10 @@ async function loadItem(itemId: string) {
   return { item: item as ItemRow | null, listings: (listings ?? []) as ListingRow[] };
 }
 
-/** Reads each channel's stock and, when `next` is given, sets it there. */
+/**
+ * Reads each channel's stock and, when `next` is given, sets it there. The new
+ * total already allows for past sales, so those are recorded as dealt with.
+ */
 async function syncChannels(
   item: ItemRow,
   listings: ListingRow[],
@@ -49,14 +53,31 @@ async function syncChannels(
   const sku = listingSku(item);
   const wooId = listings.find((l) => l.platform === 'website')?.item_specifics._woo_product_id;
 
+  async function markSeen(platform: ChannelStock['platform'], ref: string, sold: number) {
+    const listing = listings.find((l) => l.platform === platform);
+    if (!listing) return;
+    const { error } = await getSupabaseAdmin()
+      .from('listings')
+      .update({ item_specifics: { ...listing.item_specifics, ...soldSeen(platform, ref, sold) } })
+      .eq('id', listing.id);
+    if (error) throw new Error(`Quantity set, but not recorded: ${error.message}. Try again.`);
+  }
+
   async function channel(
     platform: ChannelStock['platform'],
-    read: () => Promise<{ live: boolean; quantity: number; set: (q: number) => Promise<void> } | null>
+    read: () => Promise<{
+      live: boolean;
+      quantity: number;
+      sold: number;
+      ref: string;
+      set: (q: number) => Promise<void>;
+    } | null>
   ): Promise<ChannelStock> {
     try {
       const stock = await read();
       if (!stock) return { platform, quantity: null, live: false, error: null };
       if (next !== undefined && next !== stock.quantity) await stock.set(next);
+      if (next !== undefined) await markSeen(platform, stock.ref, stock.sold);
       return { platform, quantity: next ?? stock.quantity, live: stock.live, error: null };
     } catch (err) {
       return {
@@ -73,7 +94,7 @@ async function syncChannels(
       ? [
           channel('ebay', async () => {
             const s = await getEbayStock(sku);
-            return s && { ...s, set: (q: number) => setEbayQuantity(sku, s.offerId, q) };
+            return s && { ...s, ref: s.listingId ?? '', set: (q: number) => setEbayQuantity(sku, s.offerId, q) };
           }),
         ]
       : []),
@@ -81,7 +102,7 @@ async function syncChannels(
       ? [
           channel('website', async () => {
             const s = await getWebsiteStock(sku, wooId);
-            return s && { ...s, set: (q: number) => setWebsiteQuantity(s.productId, q) };
+            return s && { ...s, ref: s.productId, set: (q: number) => setWebsiteQuantity(s.productId, q) };
           }),
         ]
       : []),
