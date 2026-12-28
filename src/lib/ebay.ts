@@ -49,12 +49,14 @@ function getEbayHosts(env: 'sandbox' | 'production') {
   if (env === 'production') {
     return {
       apiHost: 'api.ebay.com',
+      mediaHost: 'apim.ebay.com',
       authBaseUrl: 'https://auth.ebay.com/oauth2/authorize',
       itemWebBase: 'https://www.ebay.ca/itm',
     };
   }
   return {
     apiHost: 'api.sandbox.ebay.com',
+    mediaHost: 'apim.sandbox.ebay.com',
     authBaseUrl: 'https://auth.sandbox.ebay.com/oauth2/authorize',
     itemWebBase: 'https://www.sandbox.ebay.ca/itm',
   };
@@ -235,14 +237,14 @@ async function ebayApiJson<T>(
   method: 'GET' | 'POST' | 'PUT',
   path: string,
   body?: unknown,
-  auth: 'user' | 'app' = 'user'
+  auth: 'user' | 'app' = 'user',
+  host: 'apiHost' | 'mediaHost' = 'apiHost'
 ): Promise<T> {
   const { ebay } = getServerEnv();
-  const { apiHost } = getEbayHosts(ebay.env);
   const token = auth === 'app' ? await getEbayAppToken() : await getEbayAccessToken();
 
   const res = await httpsRequest({
-    hostname: apiHost,
+    hostname: getEbayHosts(ebay.env)[host],
     path,
     method,
     headers: {
@@ -400,6 +402,27 @@ async function findEbayOfferId(sku: string): Promise<string | null> {
   }
 }
 
+/**
+ * Copies photos to eBay's own picture hosting. Our signed URLs cannot be used
+ * directly: they exceed eBay's 500-character limit and expire.
+ */
+async function uploadEbayPhotos(urls: string[]): Promise<string[]> {
+  return Promise.all(
+    urls.map(async (imageUrl) => {
+      const image = await ebayApiJson<{ imageUrl?: string; maxDimensionImageUrl?: string }>(
+        'POST',
+        '/commerce/media/v1_beta/image/create_image_from_url',
+        { imageUrl },
+        'user',
+        'mediaHost'
+      );
+      const hosted = image.maxDimensionImageUrl ?? image.imageUrl;
+      if (!hosted) throw new Error('eBay accepted a photo but returned no link for it.');
+      return hosted;
+    })
+  );
+}
+
 /** Creates the offer, or updates it in place (which also revises a live listing). */
 export async function upsertEbayOffer(input: {
   sku: string;
@@ -419,6 +442,8 @@ export async function upsertEbayOffer(input: {
       'Missing eBay business policy env vars (EBAY_MERCHANT_LOCATION_KEY, EBAY_FULFILLMENT_POLICY_ID, EBAY_PAYMENT_POLICY_ID, EBAY_RETURN_POLICY_ID).'
     );
   }
+
+  const imageUrls = await uploadEbayPhotos(input.imageUrls.slice(0, 12));
 
   // Convert item specifics map into Inventory API aspects format
   const aspects: Record<string, string[]> = {};
@@ -443,7 +468,7 @@ export async function upsertEbayOffer(input: {
         title: input.title.slice(0, 80),
         description: input.description.slice(0, 4000),
         aspects,
-        imageUrls: input.imageUrls.slice(0, 12),
+        imageUrls,
       },
     }
   );
