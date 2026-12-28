@@ -25,7 +25,7 @@ class WooApiError extends Error {
   }
 }
 
-async function wooJson<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+async function wooJson<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const { website } = getServerEnv();
   if (!website.ready) {
     throw new Error('Set WOO_STORE_URL (https), WOO_CONSUMER_KEY, and WOO_CONSUMER_SECRET first.');
@@ -114,6 +114,11 @@ export async function setWebsiteQuantity(productId: string, quantity: number): P
     stock_quantity: quantity,
     sold_individually: quantity === 1,
   });
+}
+
+/** Moves the product to the WordPress Trash (recoverable), never a permanent delete. */
+export async function trashWebsiteProduct(productId: string): Promise<void> {
+  await wooJson<WooProduct>('DELETE', `/products/${encodeURIComponent(productId)}?force=false`);
 }
 
 export async function upsertWebsiteProduct(input: {

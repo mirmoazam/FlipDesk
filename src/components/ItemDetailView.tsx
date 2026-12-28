@@ -51,6 +51,7 @@ import {
   FacebookAssistantPanel,
 } from '@/components/ListingActionsPanel';
 import { PublishEverywherePanel } from '@/components/PublishEverywherePanel';
+import { TakeDownPanel } from '@/components/TakeDownPanel';
 
 interface ItemDetailPayload {
   item: ItemRow;
@@ -130,6 +131,8 @@ function CopyButton({
 export function ItemDetailView({ id }: { id: string }) {
   const router = useRouter();
   const [data, setData] = useState<ItemDetailPayload | null>(null);
+  // Remounts the posting panel after a take-down, so it stops showing old "Live" results.
+  const [takeDowns, setTakeDowns] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -517,7 +520,12 @@ export function ItemDetailView({ id }: { id: string }) {
 
   async function handleDelete() {
     if (deleting) return;
-    const confirmed = window.confirm('Delete this item and its private photos permanently?');
+    const live = data?.listings.some((l) => l.status === 'posted')
+      ? ' Its listings will STAY LIVE on the selling sites. To remove those, cancel and use "Delete from all platforms" in the Listings tab first.'
+      : '';
+    const confirmed = window.confirm(
+      `Delete this item and its private photos permanently from FlipDesk?${live}`
+    );
     if (!confirmed) return;
 
     setDeleting(true);
@@ -1190,6 +1198,7 @@ export function ItemDetailView({ id }: { id: string }) {
 
           {listings.length > 0 && !item.merged_into && (
             <PublishEverywherePanel
+              key={takeDowns}
               itemId={item.id}
               isSold={item.status === 'sold'}
               hasVideo={videos.length > 0}
@@ -1200,6 +1209,16 @@ export function ItemDetailView({ id }: { id: string }) {
               onError={(msg) => setError(msg)}
             />
           )}
+
+          <TakeDownPanel
+            itemId={item.id}
+            listings={listings}
+            onUpdated={async () => {
+              await fetchDetail();
+              setTakeDowns((n) => n + 1);
+            }}
+            onError={(msg) => setError(msg)}
+          />
 
           {listings.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-500">

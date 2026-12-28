@@ -8,7 +8,7 @@ import https from 'node:https';
 export function httpsRequest(options: {
   hostname: string;
   path: string;
-  method: 'GET' | 'POST' | 'PUT';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   headers: Record<string, string>;
   body?: string | Buffer;
   timeoutMs?: number;

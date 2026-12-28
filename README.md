@@ -349,3 +349,6 @@ In the Supabase **SQL Editor**, run `supabase/migrations/0004_quantity_and_video
 1. Capture an item with **Record Video**, then play it in the Photos tab.
 2. On a listed item, change the quantity and check it on FrugalXPress.
 3. Capture the same product again, approve its facts, and confirm the **Already listed** notice appears.
+
+### Deleting a listing everywhere
+**Listings tab → Delete from all platforms** ends the eBay listing and moves the FrugalXPress product to the WordPress Trash. Facebook has no API, so FlipDesk opens your Facebook listings and you confirm once you have deleted it there. Each site is reported separately, and one that fails stays marked as posted so you can press again. The item stays in FlipDesk and can be listed again later. The red bin at the top of an item is different: it deletes the item from FlipDesk only.

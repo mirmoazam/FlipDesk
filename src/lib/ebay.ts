@@ -640,6 +640,11 @@ export async function upsertEbayOffer(input: {
   };
 }
 
+/** Ends the live listing. eBay keeps the offer unpublished, so it can be listed again later. */
+export async function withdrawEbayOffer(offerId: string): Promise<void> {
+  await ebayApiJson('POST', `/sell/inventory/v1/offer/${encodeURIComponent(offerId)}/withdraw`);
+}
+
 export async function publishEbayOffer(
   offerId: string
 ): Promise<{ listingId: string; url: string; env: 'sandbox' | 'production' }> {
