@@ -6,12 +6,12 @@ import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import type { SalesSyncReport } from '@/lib/sales-sync';
 
 interface SyncStatus {
-  dailyReady: boolean;
+  scheduleReady: boolean;
   last: { created_at: string; payload: SalesSyncReport } | null;
   facebookToDelete: Array<{ id: string; label: string }>;
 }
 
-/** Shows the daily sold check, and runs it on demand. */
+/** Shows the hourly sold check, and runs it on demand. */
 export function SalesSyncPanel({ onSynced }: { onSynced: () => void }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ export function SalesSyncPanel({ onSynced }: { onSynced: () => void }) {
             {last
               ? `Last checked ${new Date(last.created_at).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}`
               : 'Not checked yet'}
-            {status && (status.dailyReady ? ' · runs daily' : ' · daily check is not switched on')}
+            {status && (status.scheduleReady ? ' · runs every hour' : ' · hourly check is not switched on')}
           </p>
         </div>
         <button

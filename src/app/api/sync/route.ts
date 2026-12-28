@@ -23,7 +23,7 @@ async function status() {
     ? await supabase.from('items').select('id, label').in('id', ids).eq('status', 'sold')
     : { data: [] };
   return {
-    dailyReady: Boolean(getServerEnv().cronSecret),
+    scheduleReady: Boolean(getServerEnv().cronSecret),
     last: last?.[0] ?? null,
     facebookToDelete: (sold ?? []).map((i) => ({ id: i.id, label: i.label || 'Untitled item' })),
   };

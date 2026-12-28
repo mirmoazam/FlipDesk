@@ -197,7 +197,7 @@ async function syncItem(item: ItemRow, listings: ListingRow[], report: SalesSync
   });
 }
 
-export async function runSalesSync(trigger: 'daily' | 'manual'): Promise<SalesSyncReport> {
+export async function runSalesSync(trigger: 'scheduled' | 'manual'): Promise<SalesSyncReport> {
   const started = Date.now();
   const supabase = getSupabaseAdmin();
   const report: SalesSyncReport = { checked: 0, sold: [], updated: [], problems: [], skipped: 0 };

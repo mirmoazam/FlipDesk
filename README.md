@@ -353,10 +353,10 @@ In the Supabase **SQL Editor**, run `supabase/migrations/0004_quantity_and_video
 ### Deleting a listing everywhere
 **Listings tab → Delete from all platforms** ends the eBay listing and moves the FrugalXPress product to the WordPress Trash. Facebook has no API, so FlipDesk opens your Facebook listings and you confirm once you have deleted it there. Each site is reported separately, and one that fails stays marked as posted so you can press again. The item stays in FlipDesk and can be listed again later. The red bin at the top of an item is different: it deletes the item from FlipDesk only.
 
-### Daily sales check
-Once a day (between 11:00 and 12:00 UTC, early morning in Toronto) Vercel calls `/api/cron/sales-sync`. **Check now** on the dashboard runs the same check at any time.
+### Hourly sales check
+Every hour Vercel Schedules (`vercel.json`) calls `/api/cron/sales-sync`. **Check now** on the dashboard runs the same check at any time.
 
-- **Setup:** add `CRON_SECRET` (32+ random letters and numbers) to the Vercel project's Production environment variables and redeploy. Without it, the daily run is refused and only **Check now** works.
+- **Setup:** add `CRON_SECRET` (32+ random letters and numbers) to the Vercel project's Production environment variables and redeploy. Without it, the hourly run is refused and only **Check now** works.
 - **Last unit sold on eBay:** the FrugalXPress product becomes a draft. **Sold on FrugalXPress:** the eBay listing is ended. The item is marked Sold; enter the sold price yourself.
 - **Several units:** the quantity is lowered on both sites, and listings are only deactivated when none are left.
 - **Sold on Facebook or in person:** set the item to Sold, and the next check closes the other listings.

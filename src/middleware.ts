@@ -12,7 +12,7 @@ const PUBLIC_EXACT_PATHS = new Set([
 ]);
 
 // Routes that enforce their own multi-mode authentication inside the Route Handler
-// (CRON_SECRET for the daily job; for capture: session cookie OR X-App-Pin OR Bearer CAPTURE_API_TOKEN with rate limiting).
+// (CRON_SECRET for the hourly job; for capture: session cookie OR X-App-Pin OR Bearer CAPTURE_API_TOKEN with rate limiting).
 const SELF_AUTH_API_PATHS = new Set(['/api/capture', '/api/cron/sales-sync']);
 
 const PUBLIC_PREFIXES = ['/_next/', '/icons/'];
