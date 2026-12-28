@@ -243,18 +243,27 @@ async function ebayApiJson<T>(
   const { ebay } = getServerEnv();
   const token = auth === 'app' ? await getEbayAppToken() : await getEbayAccessToken();
 
-  const res = await httpsRequest({
-    hostname: getEbayHosts(ebay.env)[host],
-    path,
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Content-Language': 'en-CA',
-      'Accept-Language': 'en-CA',
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const send = () =>
+    httpsRequest({
+      hostname: getEbayHosts(ebay.env)[host],
+      path,
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Content-Language': 'en-CA',
+        'Accept-Language': 'en-CA',
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+  let res = await send();
+  // eBay sometimes answers 5xx for a moment. GET and PUT are safe to repeat;
+  // POST is not, because it could create or publish something twice.
+  for (let retry = 1; retry <= 2 && method !== 'POST' && res.statusCode >= 500; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, retry * 1000));
+    res = await send();
+  }
 
   if (res.statusCode < 200 || res.statusCode >= 300) {
     throw new EbayApiError(
