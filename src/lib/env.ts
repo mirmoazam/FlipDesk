@@ -26,6 +26,10 @@ export function getServerEnv() {
   const ebayPaymentPolicyId = process.env.EBAY_PAYMENT_POLICY_ID?.trim() ?? '';
   const ebayReturnPolicyId = process.env.EBAY_RETURN_POLICY_ID?.trim() ?? '';
 
+  const wooStoreUrl = process.env.WOO_STORE_URL?.trim() ?? '';
+  const wooConsumerKey = process.env.WOO_CONSUMER_KEY?.trim() ?? '';
+  const wooConsumerSecret = process.env.WOO_CONSUMER_SECRET?.trim() ?? '';
+
   const maxAttemptsRaw = Number.parseInt(process.env.PIN_RATE_LIMIT_MAX_ATTEMPTS ?? '5', 10);
   const windowSecondsRaw = Number.parseInt(process.env.PIN_RATE_LIMIT_WINDOW_SECONDS ?? '900', 10);
   const signedUrlTtlRaw = Number.parseInt(process.env.SIGNED_URL_TTL_SECONDS ?? '900', 10);
@@ -58,6 +62,14 @@ export function getServerEnv() {
         isReal(ebayFulfillmentPolicyId) &&
         isReal(ebayPaymentPolicyId) &&
         isReal(ebayReturnPolicyId),
+    },
+    website: {
+      storeUrl: wooStoreUrl,
+      consumerKey: isReal(wooConsumerKey) ? wooConsumerKey : '',
+      consumerSecret: isReal(wooConsumerSecret) ? wooConsumerSecret : '',
+      // HTTPS only: the key and secret travel in the Authorization header.
+      ready:
+        /^https:\/\/[^/]/i.test(wooStoreUrl) && isReal(wooConsumerKey) && isReal(wooConsumerSecret),
     },
     pinRateLimitMaxAttempts: Number.isFinite(maxAttemptsRaw) && maxAttemptsRaw > 0 ? maxAttemptsRaw : 5,
     pinRateLimitWindowSeconds:

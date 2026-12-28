@@ -34,9 +34,11 @@ export async function GET(req: NextRequest) {
 
   const ebayByItem = new Map<string, Partial<ListingRow>>();
   const fbByItem = new Map<string, Partial<ListingRow>>();
+  const websiteByItem = new Map<string, Partial<ListingRow>>();
   for (const l of (listingsData ?? []) as Array<Partial<ListingRow> & { item_id: string; platform: string }>) {
     if (l.platform === 'ebay') ebayByItem.set(l.item_id, l);
     if (l.platform === 'facebook') fbByItem.set(l.item_id, l);
+    if (l.platform === 'website') websiteByItem.set(l.item_id, l);
   }
 
   const headers = [
@@ -62,12 +64,15 @@ export async function GET(req: NextRequest) {
     'Source URL',
     'Created At',
     'Updated At',
+    'Website Title',
+    'Website Status',
   ];
 
   const rows = items.map((item) => {
     const product = productByItem.get(item.id);
     const ebay = ebayByItem.get(item.id);
     const fb = fbByItem.get(item.id);
+    const website = websiteByItem.get(item.id);
 
     return [
       item.id,
@@ -92,6 +97,8 @@ export async function GET(req: NextRequest) {
       item.source_url ?? '',
       item.created_at,
       item.updated_at,
+      website?.title ?? '',
+      website?.status ?? '',
     ]
       .map(escapeCsvCell)
       .join(',');

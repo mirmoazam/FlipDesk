@@ -305,3 +305,28 @@ Personal Facebook Marketplace does **not** expose a public API, and automated lo
 1. Click **Open Create Listing** (opens `facebook.com/marketplace/create/item` in your own browser).
 2. Follow the 5-step checklist with instant checkmarks (**Save / Share Photos**, **Copy Title**, **Copy Price CAD**, **Condition label**, **Copy Description**).
 3. Paste the live listing URL and click **Mark Posted** to track it on your dashboard and CSV export.
+
+---
+
+## 10. Phase 6 — Post Everywhere (eBay + FrugalXPress + Facebook)
+
+The **Listings** tab has a **Post everywhere** panel. Confirm one CAD price, then **Save drafts** or **Publish live**:
+
+- **eBay Canada**: creates or updates the offer, then publishes it (setup in section 9).
+- **FrugalXPress**: creates or updates a WooCommerce product (stock 1) with your photos.
+- **Facebook Marketplace**: has no posting API for personal accounts, so you finish with the copy/share steps in the Facebook card.
+
+Each channel succeeds or fails on its own. Tapping again is safe: items are matched by SKU (`FD-XXXXXXXX`), so live listings are updated instead of duplicated.
+
+### Setup
+1. In the Supabase **SQL Editor**, run `supabase/migrations/0003_website_platform.sql`. It still uses the same 6 tables.
+2. In WordPress: **WooCommerce → Settings → Advanced → REST API → Add key**, permission **Read/Write**.
+3. Add `WOO_STORE_URL`, `WOO_CONSUMER_KEY` and `WOO_CONSUMER_SECRET` to `.env.local` and to Vercel, then redeploy. Never commit them.
+
+### Testing Checklist
+1. Open an item with approved facts → **Listings**. For an item with older drafts, tap **Add draft** beside FrugalXPress (your other edits are kept).
+2. Tick only **FrugalXPress**, confirm the price, tap **Save drafts**, and check the product in WooCommerce → Products.
+3. Tap **Publish live** and open the **View** link.
+4. Test eBay with `EBAY_ENV=sandbox` first, then switch to `production` with production keys.
+
+FlipDesk does not yet remove an item from the other channels when it sells; do that by hand.

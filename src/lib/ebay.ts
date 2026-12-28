@@ -1,5 +1,6 @@
-import https from 'node:https';
 import { getServerEnv } from '@/lib/env';
+import { httpsRequest } from '@/lib/https-request';
+import { textToHtml } from '@/lib/listing-push';
 import type { ItemCondition } from '@/types/database';
 
 /**
@@ -23,6 +24,24 @@ const EBAY_INVENTORY_CONDITION_ENUM: Record<ItemCondition, string> = {
   for_parts: 'FOR_PARTS_OR_NOT_WORKING',
 };
 
+// eBay condition IDs, used to check what a category accepts before publishing
+const EBAY_CONDITION_IDS: Record<string, string> = {
+  LIKE_NEW: '2750',
+  USED_EXCELLENT: '3000', // Shown to buyers simply as "Used" in most categories
+  USED_GOOD: '5000',
+  USED_ACCEPTABLE: '6000',
+};
+
+class EbayApiError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number
+  ) {
+    super(message);
+  }
+}
+
+let cachedAppToken: { token: string; expiresAtMs: number; env: string } | null = null;
 let cachedAccessToken: { token: string; expiresAtMs: number; env: string } | null = null;
 let cachedTreeId: { id: string; marketplaceId: string; env: string } | null = null;
 
@@ -39,47 +58,6 @@ function getEbayHosts(env: 'sandbox' | 'production') {
     authBaseUrl: 'https://auth.sandbox.ebay.com/oauth2/authorize',
     itemWebBase: 'https://www.sandbox.ebay.ca/itm',
   };
-}
-
-function ebayHttpRequest(options: {
-  hostname: string;
-  path: string;
-  method: 'GET' | 'POST' | 'PUT';
-  headers: Record<string, string>;
-  body?: string;
-}): Promise<{ statusCode: number; body: string }> {
-  const payloadBuf = options.body ? Buffer.from(options.body, 'utf8') : null;
-  return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        hostname: options.hostname,
-        port: 443,
-        path: options.path,
-        method: options.method,
-        agent: false,
-        timeout: 25_000,
-        headers: {
-          ...options.headers,
-          ...(payloadBuf ? { 'Content-Length': String(payloadBuf.length) } : {}),
-          Connection: 'close',
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          resolve({
-            statusCode: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString('utf8'),
-          });
-        });
-      }
-    );
-    req.on('timeout', () => req.destroy(new Error('eBay API request timed out')));
-    req.on('error', reject);
-    if (payloadBuf) req.write(payloadBuf);
-    req.end();
-  });
 }
 
 function basicAuthHeader(clientId: string, clientSecret: string): string {
@@ -117,7 +95,7 @@ export async function exchangeEbayAuthCode(code: string): Promise<{
     redirect_uri: ebay.ruName,
   }).toString();
 
-  const res = await ebayHttpRequest({
+  const res = await httpsRequest({
     hostname: apiHost,
     path: '/identity/v1/oauth2/token',
     method: 'POST',
@@ -168,7 +146,7 @@ export async function getEbayAccessToken(): Promise<string> {
     scope: EBAY_OAUTH_SCOPES,
   }).toString();
 
-  const res = await ebayHttpRequest({
+  const res = await httpsRequest({
     hostname: apiHost,
     path: '/identity/v1/oauth2/token',
     method: 'POST',
@@ -197,16 +175,73 @@ export async function getEbayAccessToken(): Promise<string> {
   return json.access_token;
 }
 
+/** App-level token: the Taxonomy and Metadata APIs need the base api_scope, not the seller token. */
+async function getEbayAppToken(): Promise<string> {
+  const { ebay } = getServerEnv();
+  if (!ebay.hasAppCredentials) {
+    throw new Error('Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET first.');
+  }
+  if (
+    cachedAppToken &&
+    cachedAppToken.env === ebay.env &&
+    cachedAppToken.expiresAtMs > Date.now() + 60_000
+  ) {
+    return cachedAppToken.token;
+  }
+
+  const res = await httpsRequest({
+    hostname: getEbayHosts(ebay.env).apiHost,
+    path: '/identity/v1/oauth2/token',
+    method: 'POST',
+    headers: {
+      Authorization: basicAuthHeader(ebay.clientId, ebay.clientSecret),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      scope: 'https://api.ebay.com/oauth/api_scope',
+    }).toString(),
+  });
+  if (res.statusCode < 200 || res.statusCode >= 300) {
+    throw new Error(`eBay app token failed (HTTP ${res.statusCode}): ${res.body.slice(0, 300)}`);
+  }
+  const json = JSON.parse(res.body) as { access_token?: string; expires_in?: number };
+  if (!json.access_token) {
+    throw new Error('eBay returned no app access_token.');
+  }
+  cachedAppToken = {
+    token: json.access_token,
+    expiresAtMs: Date.now() + (json.expires_in ?? 7200) * 1000,
+    env: ebay.env,
+  };
+  return json.access_token;
+}
+
+/** Turns eBay's error JSON into the sentences a seller can act on. */
+function describeEbayError(body: string): string {
+  try {
+    const { errors } = JSON.parse(body) as {
+      errors?: Array<{ longMessage?: string; message?: string }>;
+    };
+    const messages = (errors ?? []).map((e) => e.longMessage || e.message).filter(Boolean);
+    if (messages.length > 0) return messages.join(' ').slice(0, 600);
+  } catch {
+    // Fall through to the raw body.
+  }
+  return body.slice(0, 400);
+}
+
 async function ebayApiJson<T>(
   method: 'GET' | 'POST' | 'PUT',
   path: string,
-  body?: unknown
+  body?: unknown,
+  auth: 'user' | 'app' = 'user'
 ): Promise<T> {
   const { ebay } = getServerEnv();
   const { apiHost } = getEbayHosts(ebay.env);
-  const token = await getEbayAccessToken();
+  const token = auth === 'app' ? await getEbayAppToken() : await getEbayAccessToken();
 
-  const res = await ebayHttpRequest({
+  const res = await httpsRequest({
     hostname: apiHost,
     path,
     method,
@@ -220,7 +255,10 @@ async function ebayApiJson<T>(
   });
 
   if (res.statusCode < 200 || res.statusCode >= 300) {
-    throw new Error(`eBay API ${method} ${path} failed (HTTP ${res.statusCode}): ${res.body.slice(0, 400)}`);
+    throw new EbayApiError(
+      `eBay error (HTTP ${res.statusCode}): ${describeEbayError(res.body)}`,
+      res.statusCode
+    );
   }
 
   if (!res.body.trim()) {
@@ -238,7 +276,9 @@ export async function getEbayCategorySuggestions(query: string): Promise<
       'GET',
       `/commerce/taxonomy/v1/get_default_category_tree_id?marketplace_id=${encodeURIComponent(
         ebay.marketplaceId
-      )}`
+      )}`,
+      undefined,
+      'app'
     );
     cachedTreeId = {
       id: tree.categoryTreeId || '2', // 2 = eBay Canada default tree
@@ -256,7 +296,9 @@ export async function getEbayCategorySuggestions(query: string): Promise<
     'GET',
     `/commerce/taxonomy/v1/category_tree/${encodeURIComponent(
       cachedTreeId.id
-    )}/get_category_suggestions?q=${encodeURIComponent(query)}`
+    )}/get_category_suggestions?q=${encodeURIComponent(query)}`,
+    undefined,
+    'app'
   );
 
   return (data.categorySuggestions ?? [])
@@ -307,7 +349,59 @@ export async function getEbayPoliciesAndLocations() {
   };
 }
 
-export async function createEbayDraftOffer(input: {
+/**
+ * Many categories accept only a generic "Used" rather than the graded values
+ * (Like New / Good / Acceptable). Falls back to that when the category requires
+ * it. New, open-box and for-parts items are never relabelled.
+ */
+async function resolveEbayCondition(condition: ItemCondition, categoryId: string): Promise<string> {
+  const preferred = EBAY_INVENTORY_CONDITION_ENUM[condition];
+  const preferredId = EBAY_CONDITION_IDS[preferred];
+  if (!preferredId) return preferred;
+
+  const { ebay } = getServerEnv();
+  try {
+    const data = await ebayApiJson<{
+      itemConditionPolicies?: Array<{
+        categoryId?: string;
+        itemConditions?: Array<{ conditionId?: string }>;
+      }>;
+    }>(
+      'GET',
+      `/sell/metadata/v1/marketplace/${encodeURIComponent(
+        ebay.marketplaceId
+      )}/get_item_condition_policies?filter=${encodeURIComponent(`categoryIds:{${categoryId}}`)}`,
+      undefined,
+      'app'
+    );
+    const policy = data.itemConditionPolicies?.find((p) => p.categoryId === categoryId);
+    const allowed = new Set((policy?.itemConditions ?? []).map((c) => c.conditionId));
+    if (!allowed.has(preferredId) && allowed.has(EBAY_CONDITION_IDS.USED_EXCELLENT)) {
+      return 'USED_EXCELLENT';
+    }
+  } catch {
+    // Lookup is best-effort; eBay validates the condition again on publish.
+  }
+  return preferred;
+}
+
+/** Returns this SKU's existing offer ID, if eBay already has one. */
+async function findEbayOfferId(sku: string): Promise<string | null> {
+  try {
+    const data = await ebayApiJson<{ offers?: Array<{ offerId?: string; format?: string }> }>(
+      'GET',
+      `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}`
+    );
+    return data.offers?.find((o) => o.format === 'FIXED_PRICE')?.offerId ?? null;
+  } catch (err) {
+    // eBay answers 404 when a SKU has no offers yet.
+    if (err instanceof EbayApiError && err.statusCode === 404) return null;
+    throw err;
+  }
+}
+
+/** Creates the offer, or updates it in place (which also revises a live listing). */
+export async function upsertEbayOffer(input: {
   sku: string;
   title: string;
   description: string;
@@ -343,7 +437,7 @@ export async function createEbayDraftOffer(input: {
           quantity: input.quantity ?? 1,
         },
       },
-      condition: EBAY_INVENTORY_CONDITION_ENUM[input.condition],
+      condition: await resolveEbayCondition(input.condition, input.categoryId),
       conditionDescription: input.conditionDescription?.slice(0, 1000) || undefined,
       product: {
         title: input.title.slice(0, 80),
@@ -354,16 +448,19 @@ export async function createEbayDraftOffer(input: {
     }
   );
 
+  const existingOfferId = await findEbayOfferId(input.sku);
   const offerRes = await ebayApiJson<{ offerId?: string }>(
-    'POST',
-    '/sell/inventory/v1/offer',
+    existingOfferId ? 'PUT' : 'POST',
+    existingOfferId
+      ? `/sell/inventory/v1/offer/${encodeURIComponent(existingOfferId)}`
+      : '/sell/inventory/v1/offer',
     {
       sku: input.sku,
       marketplaceId: ebay.marketplaceId,
       format: 'FIXED_PRICE',
       availableQuantity: input.quantity ?? 1,
       categoryId: input.categoryId,
-      listingDescription: input.description.slice(0, 4000),
+      listingDescription: textToHtml(input.description),
       merchantLocationKey: ebay.merchantLocationKey,
       pricingSummary: {
         price: {
@@ -379,13 +476,14 @@ export async function createEbayDraftOffer(input: {
     }
   );
 
-  if (!offerRes.offerId) {
+  const offerId = existingOfferId ?? offerRes.offerId;
+  if (!offerId) {
     throw new Error('eBay created inventory item but did not return an offerId.');
   }
 
   return {
     sku: input.sku,
-    offerId: offerRes.offerId,
+    offerId,
     env: ebay.env,
   };
 }

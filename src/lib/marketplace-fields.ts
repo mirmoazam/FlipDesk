@@ -79,6 +79,7 @@ export const ALLOWED_FIELDS_LIST_TEXT = FIELD_DEFINITIONS.map((f) => f.key).join
 
 export const EBAY_TITLE_MAX_CHARS = 80;
 export const FACEBOOK_TITLE_MAX_CHARS = 100;
+export const WEBSITE_TITLE_MAX_CHARS = 120;
 
 /**
  * Default platform condition mappings (user's physical inspection always overrides sources).

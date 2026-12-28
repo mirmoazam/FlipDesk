@@ -5,12 +5,14 @@ import {
   FACEBOOK_TITLE_MAX_CHARS,
   FIELD_DEFINITIONS,
   FIELD_LABELS,
+  WEBSITE_TITLE_MAX_CHARS,
 } from '@/lib/marketplace-fields';
-import type { ClaimRow, ItemCondition, ItemRow } from '@/types/database';
+import type { ClaimRow, ItemCondition, ItemRow, ListingPlatform } from '@/types/database';
+import { CONDITION_LABELS } from '@/types/database';
 
 /**
- * Deterministic, approved-facts-only listing builder for eBay Canada and
- * Facebook Marketplace. Never reads pending, rejected, or conflict claims, and
+ * Deterministic, approved-facts-only listing builder for eBay Canada,
+ * Facebook Marketplace, and the user's own website. Never reads pending, rejected, or conflict claims, and
  * never invents specifications.
  */
 
@@ -129,7 +131,7 @@ export function buildProductSnapshot(
 }
 
 export interface GeneratedListingDraft {
-  platform: 'ebay' | 'facebook';
+  platform: ListingPlatform;
   title: string;
   item_specifics: Record<string, string>;
   description: string;
@@ -143,6 +145,7 @@ export function generateListingsFromApprovedFacts(
 ): {
   ebay: GeneratedListingDraft;
   facebook: GeneratedListingDraft;
+  website: GeneratedListingDraft;
   snapshot: ProductSnapshotInput;
 } {
   const approvedOnly = claims.filter((c) => c.status === 'approved');
@@ -266,6 +269,18 @@ export function generateListingsFromApprovedFacts(
     'Located in Canada. Cash or e-Transfer on pickup. Message me if interested!'
   );
 
+  // Website product page: same approved facts, no marketplace-specific wording
+  const websiteDescParts: string[] = [`Condition: ${CONDITION_LABELS[item.condition]}`];
+  if (item.notes.trim()) {
+    websiteDescParts.push(`Notes: ${item.notes.trim()}`);
+  }
+  if (item.missing_items.trim()) {
+    websiteDescParts.push(`Missing / Not Included: ${item.missing_items.trim()}`);
+  }
+  if (specLines.length > 0) {
+    websiteDescParts.push('', 'Details:', ...specLines);
+  }
+
   return {
     ebay: {
       platform: 'ebay',
@@ -282,6 +297,14 @@ export function generateListingsFromApprovedFacts(
         Condition: FACEBOOK_CONDITION_MAP[item.condition],
       },
       description: fbDescParts.join('\n'),
+      price_estimate_cad: priceEstimateCad,
+      price_is_estimate: true,
+    },
+    website: {
+      platform: 'website',
+      title: truncateOnWordBoundary(ebayRawTitle, WEBSITE_TITLE_MAX_CHARS),
+      item_specifics: { ...ebaySpecifics, Condition: CONDITION_LABELS[item.condition] },
+      description: websiteDescParts.join('\n'),
       price_estimate_cad: priceEstimateCad,
       price_is_estimate: true,
     },

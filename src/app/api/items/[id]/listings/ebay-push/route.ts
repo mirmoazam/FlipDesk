@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/guard';
-import { createSignedMediaUrl, getSupabaseAdmin } from '@/lib/supabase/server';
-import { createEbayDraftOffer, publishEbayOffer } from '@/lib/ebay';
+import { getSupabaseAdmin } from '@/lib/supabase/server';
+import { publishEbayOffer, upsertEbayOffer } from '@/lib/ebay';
+import { collectListingPhotos, listingSku } from '@/lib/listing-push';
 import { EBAY_TITLE_MAX_CHARS } from '@/lib/marketplace-fields';
-import type { ItemRow, ListingRow, SourceRow } from '@/types/database';
+import type { ItemRow, ListingRow } from '@/types/database';
+
+// Allow time for eBay to fetch the photos.
+export const maxDuration = 60;
 
 const pushSchema = z.discriminatedUnion('action', [
   z.object({
@@ -69,6 +73,10 @@ export async function POST(
   const item = itemData as ItemRow;
   const listing = listingData as ListingRow;
 
+  if (item.status === 'sold') {
+    return NextResponse.json({ error: 'This item is marked sold.' }, { status: 409 });
+  }
+
   if (parsed.data.action === 'create_draft') {
     if (listing.title.length > EBAY_TITLE_MAX_CHARS) {
       return NextResponse.json(
@@ -77,27 +85,7 @@ export async function POST(
       );
     }
 
-    // Collect photos: user's private photos first (signed URLs), Amazon fallback ONLY if none uploaded
-    const { data: mediaSources } = await supabase
-      .from('sources')
-      .select('type, storage_path, url, metadata')
-      .eq('item_id', itemId)
-      .in('type', ['photo', 'amazon_photo']);
-
-    const typedMedia = (mediaSources ?? []) as SourceRow[];
-    const userPhotoSources = typedMedia.filter((s) => s.type === 'photo' && s.storage_path);
-    const imageUrls: string[] = [];
-
-    if (userPhotoSources.length > 0) {
-      for (const s of userPhotoSources.slice(0, 12)) {
-        const signed = await createSignedMediaUrl(s.storage_path!);
-        if (signed) imageUrls.push(signed);
-      }
-    } else {
-      for (const s of typedMedia.filter((m) => m.type === 'amazon_photo' && m.url).slice(0, 12)) {
-        imageUrls.push(s.url!);
-      }
-    }
+    const imageUrls = (await collectListingPhotos(itemId)).map((p) => p.url);
 
     if (imageUrls.length === 0) {
       return NextResponse.json(
@@ -106,7 +94,7 @@ export async function POST(
       );
     }
 
-    const sku = `FD-${item.id.slice(0, 8).toUpperCase()}`;
+    const sku = listingSku(item);
     const conditionDesc = [
       item.notes.trim(),
       item.missing_items.trim() ? `Missing / Not Included: ${item.missing_items.trim()}` : '',
@@ -115,7 +103,7 @@ export async function POST(
       .join(' | ');
 
     try {
-      const created = await createEbayDraftOffer({
+      const created = await upsertEbayOffer({
         sku,
         title: listing.title,
         description: listing.description,
@@ -135,6 +123,10 @@ export async function POST(
         _ebay_category_id: parsed.data.category_id,
         _ebay_env: created.env,
       };
+      // A listing ID from the sandbox means nothing in production (and vice versa).
+      if (listing.item_specifics._ebay_env !== created.env) {
+        delete updatedSpecifics._ebay_listing_id;
+      }
 
       const { data: updatedListing } = await supabase
         .from('listings')
@@ -182,6 +174,19 @@ export async function POST(
     );
   }
 
+  // Already live: create_draft revised it in place, so there is nothing left to publish.
+  if (listing.status === 'posted' && listing.item_specifics._ebay_listing_id) {
+    return NextResponse.json({
+      ok: true,
+      listing,
+      published: {
+        listingId: listing.item_specifics._ebay_listing_id,
+        url: listing.external_url,
+        env: listing.item_specifics._ebay_env,
+      },
+    });
+  }
+
   try {
     const published = await publishEbayOffer(offerId);
     const { data: updatedListing } = await supabase
@@ -199,9 +204,7 @@ export async function POST(
       .select('*')
       .single();
 
-    if (item.status !== 'sold') {
-      await supabase.from('items').update({ status: 'listed' }).eq('id', itemId);
-    }
+    await supabase.from('items').update({ status: 'listed' }).eq('id', itemId);
 
     await supabase.from('events').insert({
       item_id: itemId,

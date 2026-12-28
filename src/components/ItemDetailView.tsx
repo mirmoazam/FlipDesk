@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   CONDITION_LABELS,
+  PLATFORM_LABELS,
   STATUS_LABELS,
   type AmazonPhotoRef,
   type ClaimRow,
@@ -47,6 +48,7 @@ import {
   EbayPushPanel,
   FacebookAssistantPanel,
 } from '@/components/ListingActionsPanel';
+import { PublishEverywherePanel } from '@/components/PublishEverywherePanel';
 
 interface ItemDetailPayload {
   item: ItemRow;
@@ -362,6 +364,7 @@ export function ItemDetailView({ id }: { id: string }) {
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
         approved_claims_used?: number;
+        warning?: string | null;
       };
       if (!res.ok) {
         setError(json.error ?? 'Failed to generate listings.');
@@ -369,6 +372,7 @@ export function ItemDetailView({ id }: { id: string }) {
       }
       await fetchDetail();
       setActiveTab('listings');
+      if (json.warning) setError(json.warning);
       showToast(`Generated listings from ${json.approved_claims_used ?? 0} approved fact(s)`);
     } catch {
       setError('Network error generating listings.');
@@ -407,7 +411,7 @@ export function ItemDetailView({ id }: { id: string }) {
         return;
       }
       await fetchDetail();
-      showToast(`${listing.platform === 'ebay' ? 'eBay' : 'Facebook'} listing saved`);
+      showToast(`${PLATFORM_LABELS[listing.platform]} listing saved`);
     } catch {
       setError('Network error saving listing.');
     } finally {
@@ -1147,6 +1151,17 @@ export function ItemDetailView({ id }: { id: string }) {
             </div>
           </section>
 
+          {listings.length > 0 && (
+            <PublishEverywherePanel
+              itemId={item.id}
+              isSold={item.status === 'sold'}
+              listings={listings}
+              drafts={listingDrafts}
+              onUpdated={fetchDetail}
+              onError={(msg) => setError(msg)}
+            />
+          )}
+
           {listings.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-500">
               No listings generated yet. Approve your claims in the <strong>Review</strong> tab,
@@ -1161,7 +1176,11 @@ export function ItemDetailView({ id }: { id: string }) {
                 price: listing.price_estimate_cad !== null ? String(listing.price_estimate_cad) : '',
                 status: listing.status,
               };
-              const specificsText = Object.entries(listing.item_specifics)
+              // "_" keys are internal offer/product IDs, not buyer-facing specifics.
+              const buyerSpecifics = Object.entries(listing.item_specifics).filter(
+                ([k]) => !k.startsWith('_')
+              );
+              const specificsText = buyerSpecifics
                 .map(([k, v]) => `${k}: ${v}`)
                 .join('\n');
               const fullCopyText = [
@@ -1179,12 +1198,13 @@ export function ItemDetailView({ id }: { id: string }) {
               return (
                 <section
                   key={listing.id}
-                  className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                  id={`listing-${listing.platform}`}
+                  className="scroll-mt-20 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-bold text-slate-900">
-                        {isEbay ? 'eBay Canada Listing' : 'Facebook Marketplace Listing'}
+                        {PLATFORM_LABELS[listing.platform]} Listing
                       </h2>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
@@ -1273,14 +1293,14 @@ export function ItemDetailView({ id }: { id: string }) {
                   </div>
 
                   {/* eBay Item Specifics */}
-                  {isEbay && Object.keys(listing.item_specifics).length > 0 && (
+                  {isEbay && buyerSpecifics.length > 0 && (
                     <div>
                       <div className="mb-1 flex items-center justify-between">
                         <span className="text-xs font-semibold text-slate-700">Item Specifics</span>
                         <CopyButton text={specificsText} label="Copy Specifics" />
                       </div>
                       <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs">
-                        {Object.entries(listing.item_specifics).map(([k, v]) => (
+                        {buyerSpecifics.map(([k, v]) => (
                           <div key={k} className="flex justify-between gap-3 py-1.5">
                             <dt className="font-medium text-slate-500">{k}</dt>
                             <dd className="text-right font-medium text-slate-900">{v}</dd>
@@ -1320,10 +1340,21 @@ export function ItemDetailView({ id }: { id: string }) {
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    Save {isEbay ? 'eBay' : 'Facebook'} Edits
+                    Save {PLATFORM_LABELS[listing.platform]} Edits
                   </button>
 
-                  {isEbay ? (
+                  {listing.platform === 'website' &&
+                    listing.external_url && (
+                      <a
+                        href={listing.external_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block text-xs font-semibold text-brand-700 hover:underline"
+                      >
+                        View on {PLATFORM_LABELS.website}
+                      </a>
+                    )}
+                  {isEbay && (
                     <EbayPushPanel
                       itemId={item.id}
                       listing={listing}
@@ -1333,7 +1364,8 @@ export function ItemDetailView({ id }: { id: string }) {
                       onError={(msg) => setError(msg)}
                       onToast={showToast}
                     />
-                  ) : (
+                  )}
+                  {listing.platform === 'facebook' && (
                     <FacebookAssistantPanel
                       itemId={item.id}
                       listing={listing}

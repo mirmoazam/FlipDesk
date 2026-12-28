@@ -7,6 +7,11 @@ import { EBAY_TITLE_MAX_CHARS } from '@/lib/marketplace-fields';
 import { generateListingsFromApprovedFacts } from '@/lib/listing-generator';
 import type { ClaimRow, ItemRow, ListingRow } from '@/types/database';
 
+const generateSchema = z.object({
+  // Omit to (re)generate every platform; pass a subset to leave other edited drafts alone.
+  platforms: z.array(z.enum(['ebay', 'facebook', 'website'])).min(1).optional(),
+});
+
 const patchListingSchema = z.object({
   listing_id: z.string().uuid(),
   title: z.string().trim().min(1).max(120).optional(),
@@ -26,6 +31,11 @@ export async function POST(
   const { id: itemId } = await context.params;
   if (!z.string().uuid().safeParse(itemId).success) {
     return NextResponse.json({ error: 'Invalid item ID.' }, { status: 400 });
+  }
+
+  const parsed = generateSchema.safeParse(await req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid platforms.' }, { status: 400 });
   }
 
   const env = getServerEnv();
@@ -57,7 +67,12 @@ export async function POST(
     );
   }
 
-  const { ebay, facebook, snapshot } = generateListingsFromApprovedFacts(item, approvedClaims);
+  const { ebay, facebook, website, snapshot } = generateListingsFromApprovedFacts(
+    item,
+    approvedClaims
+  );
+  const platforms = parsed.data.platforms ?? ['ebay', 'facebook', 'website'];
+  const drafts = [ebay, facebook, website].filter((d) => platforms.includes(d.platform));
 
   // Save consolidated approved product snapshot
   const { data: product } = await supabase
@@ -68,10 +83,11 @@ export async function POST(
 
   // Replace existing draft rows per platform while keeping posted/sold history untouched if present
   const savedListings: ListingRow[] = [];
-  for (const draft of [ebay, facebook]) {
+  let warning: string | null = null;
+  for (const draft of drafts) {
     const { data: existing } = await supabase
       .from('listings')
-      .select('id, status')
+      .select('id, item_specifics')
       .eq('item_id', itemId)
       .eq('platform', draft.platform)
       .order('updated_at', { ascending: false })
@@ -79,11 +95,15 @@ export async function POST(
       .maybeSingle();
 
     if (existing) {
+      // Keep "_" keys (offer/product IDs); losing them would orphan what is already posted.
+      const channelIds = Object.fromEntries(
+        Object.entries((existing as ListingRow).item_specifics).filter(([k]) => k.startsWith('_'))
+      );
       const { data: updated, error: updErr } = await supabase
         .from('listings')
         .update({
           title: draft.title,
-          item_specifics: draft.item_specifics,
+          item_specifics: { ...draft.item_specifics, ...channelIds },
           description: draft.description,
           price_estimate_cad: draft.price_estimate_cad,
           price_is_estimate: true,
@@ -112,6 +132,11 @@ export async function POST(
         .select('*')
         .single();
 
+      if (insErr && draft.platform === 'website' && insErr.code === '23514') {
+        warning =
+          'FrugalXPress draft not created: run supabase/migrations/0003_website_platform.sql in the Supabase SQL Editor first.';
+        continue;
+      }
       if (insErr) {
         return NextResponse.json({ error: insErr.message }, { status: 500 });
       }
@@ -131,7 +156,7 @@ export async function POST(
     item_id: itemId,
     type: 'listing_generated',
     payload: {
-      platforms: ['ebay', 'facebook'],
+      platforms: savedListings.map((l) => l.platform),
       approved_claims_used: approvedClaims.length,
       ebay_title_len: ebay.title.length,
       price_estimate_cad: ebay.price_estimate_cad,
@@ -142,6 +167,7 @@ export async function POST(
   return NextResponse.json({
     ok: true,
     listings: savedListings,
+    warning,
     product: product ?? null,
     approved_claims_used: approvedClaims.length,
   });

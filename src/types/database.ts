@@ -61,7 +61,7 @@ export interface ProductRow {
   updated_at: string;
 }
 
-export type ListingPlatform = 'ebay' | 'facebook';
+export type ListingPlatform = 'ebay' | 'facebook' | 'website';
 export type ListingStatus = 'draft' | 'posted' | 'sold';
 
 export interface ListingRow {
@@ -136,6 +136,12 @@ export interface ItemWithMedia extends ItemRow {
   photos: PhotoView[];
   pendingUrlJob: Pick<SourceRow, 'id' | 'url' | 'capture_status' | 'last_error' | 'created_at'> | null;
 }
+
+export const PLATFORM_LABELS: Record<ListingPlatform, string> = {
+  ebay: 'eBay Canada',
+  facebook: 'Facebook Marketplace',
+  website: 'FrugalXPress',
+};
 
 export const CONDITION_LABELS: Record<ItemCondition, string> = {
   new: 'New',

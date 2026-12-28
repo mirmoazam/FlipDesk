@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -8,26 +8,11 @@ import {
   ExternalLink,
   Loader2,
   Rocket,
-  Search,
   Send,
   ShieldAlert,
 } from 'lucide-react';
+import { EbayCategoryPicker, useEbayStatus } from '@/components/EbayCategoryPicker';
 import type { ListingRow } from '@/types/database';
-
-interface EbayStatus {
-  env: 'sandbox' | 'production';
-  marketplaceId: string;
-  hasOAuthConfig: boolean;
-  hasUserToken: boolean;
-  hasPolicies: boolean;
-  readyToPush: boolean;
-}
-
-interface EbayCategoryOption {
-  categoryId: string;
-  categoryName: string;
-  path: string;
-}
 
 interface EbayPushPanelProps {
   itemId: string;
@@ -48,53 +33,14 @@ export function EbayPushPanel({
   onError,
   onToast,
 }: EbayPushPanelProps) {
-  const [status, setStatus] = useState<EbayStatus | null>(null);
-  const [categoryQuery, setCategoryQuery] = useState(draftTitle.slice(0, 40));
+  const status = useEbayStatus();
   const [categoryId, setCategoryId] = useState(listing.item_specifics._ebay_category_id ?? '');
-  const [categories, setCategories] = useState<EbayCategoryOption[]>([]);
-  const [searchingCats, setSearchingCats] = useState(false);
   const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [busyAction, setBusyAction] = useState<'draft' | 'publish' | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/ebay/status', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: EbayStatus | null) => {
-        if (active && json) setStatus(json);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const offerId = listing.item_specifics._ebay_offer_id;
   const sku = listing.item_specifics._ebay_sku;
   const pushedEnv = listing.item_specifics._ebay_env || status?.env || 'sandbox';
-
-  async function searchCategories() {
-    if (categoryQuery.trim().length < 2) return;
-    setSearchingCats(true);
-    try {
-      const res = await fetch(
-        `/api/ebay/categories?q=${encodeURIComponent(categoryQuery.trim())}`
-      );
-      const json = (await res.json().catch(() => ({}))) as {
-        categories?: EbayCategoryOption[];
-        error?: string;
-      };
-      if (!res.ok) {
-        onError(json.error ?? 'Category lookup failed.');
-        return;
-      }
-      setCategories(json.categories ?? []);
-    } catch {
-      onError('Network error looking up eBay categories.');
-    } finally {
-      setSearchingCats(false);
-    }
-  }
 
   async function handleCreateDraft() {
     const priceNum = Number.parseFloat(draftPrice);
@@ -217,51 +163,11 @@ export function EbayPushPanel({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {/* Category lookup */}
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              placeholder="Search eBay category…"
-              value={categoryQuery}
-              onChange={(e) => setCategoryQuery(e.target.value)}
-              className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-brand-600 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => void searchCategories()}
-              disabled={searchingCats}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-            >
-              {searchingCats ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Search className="h-3 w-3" />
-              )}
-              Find
-            </button>
-          </div>
-
-          {categories.length > 0 && (
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-brand-600 focus:outline-none"
-            >
-              <option value="">Pick a suggested eBay category…</option>
-              {categories.map((cat) => (
-                <option key={cat.categoryId} value={cat.categoryId}>
-                  {cat.path} ({cat.categoryId})
-                </option>
-              ))}
-            </select>
-          )}
-
-          <input
-            type="text"
-            placeholder="eBay Category ID (e.g., 168061)"
+          <EbayCategoryPicker
+            initialQuery={draftTitle}
             value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-brand-600 focus:outline-none"
+            onChange={setCategoryId}
+            onError={onError}
           />
 
           <label className="flex items-start gap-2 text-[11px] text-slate-700">
