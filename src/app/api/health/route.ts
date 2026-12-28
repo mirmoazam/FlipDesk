@@ -6,12 +6,14 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: 'flipdesk',
-    phase: 4,
+    phase: 5,
     configured: {
       auth: env.hasAuthConfig,
       supabase: env.hasSupabaseConfig,
       gemini: env.hasGeminiConfig,
       captureToken: Boolean(env.captureApiToken),
+      ebayReady: env.ebay.hasUserToken && env.ebay.hasPolicies,
+      ebayEnv: env.ebay.env,
     },
   });
 }

@@ -224,5 +224,17 @@ export async function PATCH(
     return NextResponse.json({ error: updErr?.message ?? 'Failed to save listing.' }, { status: 500 });
   }
 
+  // Sync parent item status cleanly when user marks a listing posted/sold.
+  if (parsed.data.status === 'posted') {
+    const { data: parent } = await supabase
+      .from('items')
+      .select('status')
+      .eq('id', itemId)
+      .single();
+    if (parent && parent.status !== 'sold' && parent.status !== 'listed') {
+      await supabase.from('items').update({ status: 'listed' }).eq('id', itemId);
+    }
+  }
+
   return NextResponse.json({ ok: true, listing: updated });
 }

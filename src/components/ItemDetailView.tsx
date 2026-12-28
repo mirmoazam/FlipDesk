@@ -39,9 +39,14 @@ import {
 import { formatBytes } from '@/lib/client/image-processor';
 import {
   EBAY_TITLE_MAX_CHARS,
+  FACEBOOK_CONDITION_MAP,
   FIELD_LABELS,
   evaluateMarketplaceReadiness,
 } from '@/lib/marketplace-fields';
+import {
+  EbayPushPanel,
+  FacebookAssistantPanel,
+} from '@/components/ListingActionsPanel';
 
 interface ItemDetailPayload {
   item: ItemRow;
@@ -1317,6 +1322,31 @@ export function ItemDetailView({ id }: { id: string }) {
                     )}
                     Save {isEbay ? 'eBay' : 'Facebook'} Edits
                   </button>
+
+                  {isEbay ? (
+                    <EbayPushPanel
+                      itemId={item.id}
+                      listing={listing}
+                      draftTitle={draft.title}
+                      draftPrice={draft.price}
+                      onUpdated={fetchDetail}
+                      onError={(msg) => setError(msg)}
+                      onToast={showToast}
+                    />
+                  ) : (
+                    <FacebookAssistantPanel
+                      itemId={item.id}
+                      listing={listing}
+                      draftTitle={draft.title}
+                      draftPrice={draft.price}
+                      draftDescription={draft.description}
+                      conditionLabel={FACEBOOK_CONDITION_MAP[item.condition]}
+                      onSharePhotos={handleShareOrDownloadPhotos}
+                      onUpdated={fetchDetail}
+                      onError={(msg) => setError(msg)}
+                      onToast={showToast}
+                    />
+                  )}
                 </section>
               );
             })

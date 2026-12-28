@@ -277,3 +277,31 @@ Once Phase 3 passes your checks, give the go-ahead for **Phase 4** (review scree
 3. Open **Dashboard (`/`)**:
    - Filter by status cards, search by ASIN/label/missing note.
    - Click **Export CSV** and open the downloaded file to verify clean columns and CAD amounts.
+
+---
+
+## 9. Phase 5 — Official eBay Canada API & Facebook Marketplace Post Assistant
+
+### Track A — Official eBay Canada (`EBAY_CA`) Sell API (Draft-First)
+Supports both **Sandbox** (`EBAY_ENV=sandbox`, default) and **Production** (`EBAY_ENV=production`).
+
+1. Sign up at [developer.ebay.com](https://developer.ebay.com/) and create a **Sandbox** (and later Production) Keyset.
+2. Add a **User Token Redirect URI (RuName)** pointing to:
+   `https://<your-app>/api/ebay/oauth/callback` *(or your local HTTPS tunnel / Vercel URL)*.
+3. Add these server-side variables to `.env.local` (and Vercel):
+   - `EBAY_ENV=sandbox`
+   - `EBAY_MARKETPLACE_ID=EBAY_CA`
+   - `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_RU_NAME`
+4. Sign into FlipDesk and open `/api/ebay/oauth/start` (or click **Connect eBay Account (OAuth)** inside the Listings tab) to get your `EBAY_REFRESH_TOKEN`. Save it in `.env.local` and restart.
+5. Open `/api/ebay/policies` while signed in to list your `merchantLocationKey`, `fulfillmentPolicyId`, `paymentPolicyId`, and `returnPolicyId`, and save them in `.env.local`.
+6. On `/items/[id]` → **Listings** tab:
+   - Search & pick a valid **eBay Category ID** (live Taxonomy API lookup on `EBAY_CA`).
+   - Tick **Confirm listing price (CAD)** so an unreviewed estimate is never pushed silently.
+   - Click **Create eBay Draft Offer** (creates an unpublished draft offer first).
+   - Click **Publish Live** only when you are ready to publish on eBay (updates listing `status = 'posted'`, saves `external_url`, and sets item `status = 'listed'`).
+
+### Track B — Facebook Marketplace Create-Listing Assistant (ToS-Safe)
+Personal Facebook Marketplace does **not** expose a public API, and automated login bots risk suspending your Facebook account. Instead, FlipDesk provides a fast 1-click guided workflow inside the **Listings** tab:
+1. Click **Open Create Listing** (opens `facebook.com/marketplace/create/item` in your own browser).
+2. Follow the 5-step checklist with instant checkmarks (**Save / Share Photos**, **Copy Title**, **Copy Price CAD**, **Condition label**, **Copy Description**).
+3. Paste the live listing URL and click **Mark Posted** to track it on your dashboard and CSV export.
