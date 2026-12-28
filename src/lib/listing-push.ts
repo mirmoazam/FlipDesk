@@ -47,6 +47,21 @@ export async function collectListingPhotos(
   return signed.filter((p): p is { sourceId: string; url: string } => Boolean(p.url));
 }
 
+/** The item's first video that eBay has finished processing in this environment, if any. */
+export async function collectEbayVideoIds(itemId: string, env: string): Promise<string[]> {
+  const { data, error } = await getSupabaseAdmin()
+    .from('sources')
+    .select('*')
+    .eq('item_id', itemId)
+    .eq('type', 'video')
+    .order('created_at', { ascending: true });
+  if (error) throw new Error(`Could not load videos: ${error.message}`);
+  const first = ((data ?? []) as SourceRow[])[0]?.metadata;
+  return first?.ebay_video_status === 'LIVE' && first.ebay_video_env === env && first.ebay_video_id
+    ? [String(first.ebay_video_id)]
+    : [];
+}
+
 /** Plain-text description -> escaped HTML that keeps its line breaks. */
 export function textToHtml(text: string): string {
   const escaped = text

@@ -1,3 +1,4 @@
+import { inclusionLine } from '@/lib/inclusions';
 import type { ClaimRow, ItemCondition, ItemRow } from '@/types/database';
 
 /**
@@ -150,7 +151,8 @@ export function evaluateMarketplaceReadiness(
   const hasHighlights = hasField(activeClaims, ['features', 'spec', 'connectivity', 'resolution', 'screen_size']);
   const hasCompatibility = hasField(activeClaims, ['compatibility']);
   const hasConditionAndInspection = Boolean(item.condition);
-  const hasAccessoryClarity = Boolean(item.missing_items.trim()) || hasIncluded;
+  // A blank box means everything is included, except on for-parts items.
+  const hasAccessoryClarity = inclusionLine(item) !== null || hasIncluded;
 
   const ebayChecks: ReadinessCheckItem[] = [
     { id: 'title', label: 'Title / Product Name', satisfied: hasTitle, importance: 'core' },

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/guard';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { collectListingPhotos, listingSku, textToHtml } from '@/lib/listing-push';
+import { duplicateBlock } from '@/lib/duplicates';
 import { upsertWebsiteProduct } from '@/lib/woocommerce';
 import type { ItemRow, ListingRow } from '@/types/database';
 
@@ -12,6 +13,7 @@ export const maxDuration = 60;
 const pushSchema = z.object({
   listing_id: z.string().uuid(),
   status: z.enum(['draft', 'publish']),
+  allow_duplicate: z.boolean().optional().default(false),
   category_id: z.number().int().positive().nullable().optional(),
   confirmed_price_cad: z.number().positive().max(1_000_000),
   price_confirmed: z.literal(true, {
@@ -61,6 +63,13 @@ export async function POST(
   }
 
   try {
+    const blocked = await duplicateBlock(
+      item,
+      Boolean(listing.item_specifics._woo_product_id),
+      parsed.data.allow_duplicate
+    );
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 409 });
+
     const photos = await collectListingPhotos(itemId);
     if (photos.length === 0) {
       return NextResponse.json({ error: 'Add at least one photo first.' }, { status: 400 });
@@ -73,6 +82,7 @@ export async function POST(
       descriptionHtml: textToHtml(listing.description),
       priceCad: parsed.data.confirmed_price_cad,
       status: parsed.data.status,
+      quantity: item.quantity ?? 1,
       categoryId: parsed.data.category_id ?? undefined,
       attributes: Object.fromEntries(
         Object.entries(listing.item_specifics).filter(([key]) => !key.startsWith('_'))

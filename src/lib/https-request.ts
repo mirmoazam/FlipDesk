@@ -10,10 +10,11 @@ export function httpsRequest(options: {
   path: string;
   method: 'GET' | 'POST' | 'PUT';
   headers: Record<string, string>;
-  body?: string;
+  body?: string | Buffer;
   timeoutMs?: number;
-}): Promise<{ statusCode: number; body: string }> {
-  const payloadBuf = options.body ? Buffer.from(options.body, 'utf8') : null;
+}): Promise<{ statusCode: number; body: string; location: string | null }> {
+  const payloadBuf = 
+    typeof options.body === 'string' ? Buffer.from(options.body, 'utf8') : (options.body ?? null);
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -37,6 +38,7 @@ export function httpsRequest(options: {
           resolve({
             statusCode: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString('utf8'),
+            location: res.headers.location ?? null,
           });
         });
       }

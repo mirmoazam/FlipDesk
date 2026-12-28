@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/guard';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { publishEbayOffer, upsertEbayOffer } from '@/lib/ebay';
-import { collectListingPhotos, listingSku } from '@/lib/listing-push';
+import { getServerEnv } from '@/lib/env';
+import { duplicateBlock } from '@/lib/duplicates';
+import { inclusionLine } from '@/lib/inclusions';
+import { collectEbayVideoIds, collectListingPhotos, listingSku } from '@/lib/listing-push';
 import { EBAY_TITLE_MAX_CHARS } from '@/lib/marketplace-fields';
 import type { ItemRow, ListingRow } from '@/types/database';
 
@@ -19,7 +22,7 @@ const pushSchema = z.discriminatedUnion('action', [
     price_confirmed: z.literal(true, {
       errorMap: () => ({ message: 'Confirm the CAD listing price before pushing to eBay.' }),
     }),
-    quantity: z.number().int().min(1).max(100).optional().default(1),
+    allow_duplicate: z.boolean().optional().default(false),
   }),
   z.object({
     action: z.literal('publish'),
@@ -85,6 +88,12 @@ export async function POST(
       );
     }
 
+    const env = getServerEnv().ebay.env;
+    const onEbay =
+      Boolean(listing.item_specifics._ebay_offer_id) && listing.item_specifics._ebay_env === env;
+    const blocked = await duplicateBlock(item, onEbay, parsed.data.allow_duplicate);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 409 });
+
     const imageUrls = (await collectListingPhotos(itemId)).map((p) => p.url);
 
     if (imageUrls.length === 0) {
@@ -95,12 +104,7 @@ export async function POST(
     }
 
     const sku = listingSku(item);
-    const conditionDesc = [
-      item.notes.trim(),
-      item.missing_items.trim() ? `Missing / Not Included: ${item.missing_items.trim()}` : '',
-    ]
-      .filter(Boolean)
-      .join(' | ');
+    const conditionDesc = [item.notes.trim(), inclusionLine(item)].filter(Boolean).join(' | ');
 
     try {
       const created = await upsertEbayOffer({
@@ -113,7 +117,8 @@ export async function POST(
         imageUrls,
         categoryId: parsed.data.category_id,
         priceCad: parsed.data.confirmed_price_cad,
-        quantity: parsed.data.quantity,
+        quantity: item.quantity ?? 1,
+        videoIds: await collectEbayVideoIds(itemId, env),
       });
 
       const updatedSpecifics: Record<string, string> = {
@@ -166,6 +171,9 @@ export async function POST(
   }
 
   // action === 'publish'
+  if (item.merged_into) {
+    return NextResponse.json({ error: await duplicateBlock(item, true, true) }, { status: 409 });
+  }
   const offerId = listing.item_specifics._ebay_offer_id;
   if (!offerId) {
     return NextResponse.json(

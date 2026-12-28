@@ -396,19 +396,130 @@ async function resolveEbayCondition(condition: ItemCondition, categoryId: string
   return preferred;
 }
 
-/** Returns this SKU's existing offer ID, if eBay already has one. */
-async function findEbayOfferId(sku: string): Promise<string | null> {
+/** eBay answers 404 for a SKU it does not have. */
+async function nullOn404<T>(request: Promise<T>): Promise<T | null> {
   try {
-    const data = await ebayApiJson<{ offers?: Array<{ offerId?: string; format?: string }> }>(
-      'GET',
-      `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}`
-    );
-    return data.offers?.find((o) => o.format === 'FIXED_PRICE')?.offerId ?? null;
+    return await request;
   } catch (err) {
-    // eBay answers 404 when a SKU has no offers yet.
     if (err instanceof EbayApiError && err.statusCode === 404) return null;
     throw err;
   }
+}
+
+/** This SKU's offer and current stock on eBay, or null when eBay has no offer for it. */
+export async function getEbayStock(
+  sku: string
+): Promise<{ offerId: string; live: boolean; quantity: number } | null> {
+  const [offers, stock] = await Promise.all([
+    nullOn404(
+      ebayApiJson<{
+        offers?: Array<{
+          offerId?: string;
+          format?: string;
+          status?: string;
+          listing?: { listingStatus?: string };
+        }>;
+      }>('GET', `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}`)
+    ),
+    nullOn404(
+      ebayApiJson<{ availability?: { shipToLocationAvailability?: { quantity?: number } } }>(
+        'GET',
+        `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`
+      )
+    ),
+  ]);
+  const offer = offers?.offers?.find((o) => o.format === 'FIXED_PRICE');
+  if (!offer?.offerId) return null;
+  return {
+    offerId: offer.offerId,
+    live: offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED',
+    quantity: stock?.availability?.shipToLocationAvailability?.quantity ?? 0,
+  };
+}
+
+/** Sets the total stock (not an increment) and touches nothing else on the listing. */
+export async function setEbayQuantity(sku: string, offerId: string, quantity: number): Promise<void> {
+  const res = await ebayApiJson<{
+    responses?: Array<{ statusCode?: number; errors?: Array<{ longMessage?: string; message?: string }> }>;
+  }>('POST', '/sell/inventory/v1/bulk_update_price_quantity', {
+    requests: [
+      {
+        sku,
+        shipToLocationAvailability: { quantity },
+        offers: [{ offerId, availableQuantity: quantity }],
+      },
+    ],
+  });
+  // eBay can answer 200 overall while refusing the individual update.
+  const failed = res.responses?.find((r) => (r.statusCode ?? 200) >= 300);
+  if (failed) {
+    throw new Error(`eBay did not change the quantity: ${describeEbayError(JSON.stringify(failed))}`);
+  }
+}
+
+export type EbayVideoStatus = 'LIVE' | 'PROCESSING' | 'FAILED';
+
+/** Uploads an MP4 to eBay's video hosting (production only) and returns its ID. */
+export async function uploadEbayVideo(title: string, video: Buffer): Promise<string> {
+  const { ebay } = getServerEnv();
+  const { mediaHost } = getEbayHosts(ebay.env);
+  const headers = { Authorization: `Bearer ${await getEbayAccessToken()}` };
+
+  const created = await httpsRequest({
+    hostname: mediaHost,
+    path: '/commerce/media/v1_beta/video',
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: title.slice(0, 80),
+      size: video.length,
+      classification: ['ITEM'],
+    }),
+  });
+  const videoId = created.location?.split('/').filter(Boolean).pop();
+  if (created.statusCode !== 201 || !videoId) {
+    throw new Error(
+      `eBay did not accept the video (HTTP ${created.statusCode}): ${describeEbayError(created.body)}`
+    );
+  }
+
+  const uploaded = await httpsRequest({
+    hostname: mediaHost,
+    path: `/commerce/media/v1_beta/video/${encodeURIComponent(videoId)}/upload`,
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+    body: video,
+    timeoutMs: 45_000,
+  });
+  if (uploaded.statusCode < 200 || uploaded.statusCode >= 300) {
+    throw new Error(
+      `eBay video upload failed (HTTP ${uploaded.statusCode}): ${describeEbayError(uploaded.body)}`
+    );
+  }
+  return videoId;
+}
+
+/** null when eBay no longer has the video (they expire). */
+export async function getEbayVideoStatus(
+  videoId: string
+): Promise<{ status: EbayVideoStatus; message: string } | null> {
+  const video = await nullOn404(
+    ebayApiJson<{ status?: string; statusMessage?: string }>(
+      'GET',
+      `/commerce/media/v1_beta/video/${encodeURIComponent(videoId)}`,
+      undefined,
+      'user',
+      'mediaHost'
+    )
+  );
+  if (!video) return null;
+  const status =
+    video.status === 'LIVE'
+      ? 'LIVE'
+      : video.status === 'PROCESSING_FAILED' || video.status === 'BLOCKED'
+        ? 'FAILED'
+        : 'PROCESSING';
+  return { status, message: video.statusMessage ?? '' };
 }
 
 /**
@@ -443,7 +554,9 @@ export async function upsertEbayOffer(input: {
   imageUrls: string[];
   categoryId: string;
   priceCad: number;
-  quantity?: number;
+  /** Stock for a new listing. A live listing keeps the stock eBay has now. */
+  quantity: number;
+  videoIds?: string[];
 }): Promise<{ sku: string; offerId: string; env: 'sandbox' | 'production' }> {
   const { ebay } = getServerEnv();
   if (!ebay.hasPolicies) {
@@ -451,6 +564,10 @@ export async function upsertEbayOffer(input: {
       'Missing eBay business policy env vars (EBAY_MERCHANT_LOCATION_KEY, EBAY_FULFILLMENT_POLICY_ID, EBAY_PAYMENT_POLICY_ID, EBAY_RETURN_POLICY_ID).'
     );
   }
+
+  const existing = await getEbayStock(input.sku);
+  // Re-sending text or photos must never restock units that have already sold.
+  const quantity = existing?.live ? existing.quantity : input.quantity;
 
   const imageUrls = await uploadEbayPhotos(input.imageUrls.slice(0, 12));
 
@@ -468,7 +585,7 @@ export async function upsertEbayOffer(input: {
     {
       availability: {
         shipToLocationAvailability: {
-          quantity: input.quantity ?? 1,
+          quantity,
         },
       },
       condition: await resolveEbayCondition(input.condition, input.categoryId),
@@ -478,11 +595,12 @@ export async function upsertEbayOffer(input: {
         description: input.description.slice(0, 4000),
         aspects,
         imageUrls,
+        ...(input.videoIds?.length ? { videoIds: input.videoIds } : {}),
       },
     }
   );
 
-  const existingOfferId = await findEbayOfferId(input.sku);
+  const existingOfferId = existing?.offerId;
   const offerRes = await ebayApiJson<{ offerId?: string }>(
     existingOfferId ? 'PUT' : 'POST',
     existingOfferId
@@ -492,7 +610,7 @@ export async function upsertEbayOffer(input: {
       sku: input.sku,
       marketplaceId: ebay.marketplaceId,
       format: 'FIXED_PRICE',
-      availableQuantity: input.quantity ?? 1,
+      availableQuantity: quantity,
       categoryId: input.categoryId,
       listingDescription: textToHtml(input.description),
       merchantLocationKey: ebay.merchantLocationKey,

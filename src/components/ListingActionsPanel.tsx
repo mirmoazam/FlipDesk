@@ -68,7 +68,6 @@ export function EbayPushPanel({
           category_id: categoryId.trim(),
           confirmed_price_cad: priceNum,
           price_confirmed: true,
-          quantity: 1,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {

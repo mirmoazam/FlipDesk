@@ -330,3 +330,22 @@ Each channel succeeds or fails on its own. Tapping again is safe: items are matc
 4. Test eBay with `EBAY_ENV=sandbox` first, then switch to `production` with production keys.
 
 FlipDesk does not yet remove an item from the other channels when it sells; do that by hand.
+
+---
+
+## 11. Phase 7 — Quantity, Duplicate Protection & Video
+
+### Setup (before deploying)
+In the Supabase **SQL Editor**, run `supabase/migrations/0004_quantity_and_video.sql`. It adds two columns to `items`, allows videos in the private bucket (50 MB each) and keeps the same 6 tables.
+
+### How it works
+- **Quantity** (Listings tab): enter the total you have now. **Update quantity everywhere** changes only the stock on existing eBay and FrugalXPress listings. Re-sending text or photos never changes the stock of a live listing. Facebook is changed by hand.
+- **Duplicates**: an item matching one already listed (same barcode/ASIN, brand + model, or label; same condition; no different size or colour) cannot be posted unless you tick "It’s a different product". Update the existing listing’s quantity instead.
+- **Media**: photos and up to 3 videos (3 minutes each) can be added from the camera or library, at capture or later in the Photos tab. Videos are converted to MP4 on the phone and uploaded straight to private storage with a one-time URL.
+- **Video on listings**: the first video goes to eBay (production only). FrugalXPress is not supported, because the WooCommerce API has no product video. For Facebook, use **Save / Share** in the Photos tab.
+- **Wording**: a blank Missing Items box means all parts are included. New captures default to Open Box.
+
+### Testing Checklist
+1. Capture an item with **Record Video**, then play it in the Photos tab.
+2. On a listed item, change the quantity and check it on FrugalXPress.
+3. Capture the same product again, approve its facts, and confirm the **Already listed** notice appears.

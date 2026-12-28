@@ -22,6 +22,8 @@ interface ChannelResult {
 interface PublishEverywherePanelProps {
   itemId: string;
   isSold: boolean;
+  hasVideo: boolean;
+  hasDuplicate: boolean;
   listings: ListingRow[];
   drafts: Record<string, { title: string; description: string; price: string }>;
   onUpdated: () => Promise<void>;
@@ -45,6 +47,8 @@ async function sendJson(url: string, method: 'POST' | 'PATCH', body: unknown) {
 export function PublishEverywherePanel({
   itemId,
   isSold,
+  hasVideo,
+  hasDuplicate,
   listings,
   drafts,
   onUpdated,
@@ -65,6 +69,7 @@ export function PublishEverywherePanel({
   const [price, setPrice] = useState(
     String(listings.find((l) => l.price_estimate_cad !== null)?.price_estimate_cad ?? '')
   );
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [ebayCategoryId, setEbayCategoryId] = useState(ebay?.item_specifics._ebay_category_id ?? '');
   const [websiteCategoryId, setWebsiteCategoryId] = useState(
@@ -118,6 +123,25 @@ export function PublishEverywherePanel({
     }
   }
 
+  /** Gives eBay up to a minute and a half to process the video. Returns a note when it is left out. */
+  async function prepareEbayVideo(): Promise<string> {
+    if (!hasVideo) return '';
+    try {
+      for (let attempt = 0; attempt < 18; attempt += 1) {
+        const json = await sendJson(`/api/items/${encodeURIComponent(itemId)}/media/ebay-video`, 'POST', {});
+        if (json.status === 'LIVE' || json.status === 'NONE') return '';
+        if (json.status === 'FAILED') {
+          return ` (without the video: ${String(json.message || 'eBay could not process it.')})`;
+        }
+        setResults((prev) => ({ ...prev, ebay: { ok: true, message: 'eBay is processing the video…' } }));
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+      return ' (without the video: eBay is still processing it. Send again in a few minutes to add it.)';
+    } catch (err) {
+      return ` (without the video: ${err instanceof Error ? err.message : 'upload failed.'})`;
+    }
+  }
+
   async function pushChannel(
     platform: ListingPlatform,
     mode: 'draft' | 'publish',
@@ -136,22 +160,24 @@ export function PublishEverywherePanel({
         category_id: websiteCategoryId ? Number(websiteCategoryId) : null,
         confirmed_price_cad: priceCad,
         price_confirmed: true,
+        allow_duplicate: allowDuplicate,
       });
       return json.live
         ? { ok: true, message: 'Live', url: json.url as string }
         : { ok: true, message: 'Draft saved in WooCommerce' };
     }
 
+    const videoNote = await prepareEbayVideo();
     await sendJson(`${base}/ebay-push`, 'POST', {
       action: 'create_draft',
       listing_id: listing.id,
       category_id: ebayCategoryId.trim(),
       confirmed_price_cad: priceCad,
       price_confirmed: true,
-      quantity: 1,
+      allow_duplicate: allowDuplicate,
     });
     if (mode === 'draft') {
-      return { ok: true, message: 'Unpublished offer saved' };
+      return { ok: true, message: `Unpublished offer saved${videoNote}` };
     }
     const json = await sendJson(`${base}/ebay-push`, 'POST', {
       action: 'publish',
@@ -160,7 +186,7 @@ export function PublishEverywherePanel({
     const published = json.published as { url: string; env: string };
     return {
       ok: true,
-      message: published.env === 'sandbox' ? 'Live in the eBay SANDBOX (test only)' : 'Live',
+      message: `${published.env === 'sandbox' ? 'Live in the eBay SANDBOX (test only)' : 'Live'}${videoNote}`,
       url: published.url,
     };
   }
@@ -238,8 +264,14 @@ export function PublishEverywherePanel({
         <p className="text-xs text-slate-500">
           {isSold
             ? 'This item is marked sold, so posting is turned off.'
-            : 'Listings already live are updated in place, not duplicated.'}
+            : 'Listings already live are updated in place, not duplicated. Their quantity stays as it is.'}
         </p>
+        {hasVideo && (
+          <p className="mt-1 text-xs text-slate-500">
+            Your first video goes to eBay. FrugalXPress can’t take videos from FlipDesk; for Facebook,
+            share it from the Photos tab.
+          </p>
+        )}
       </div>
 
       <ul className="space-y-1.5">
@@ -377,6 +409,18 @@ export function PublishEverywherePanel({
           I confirm <strong>${price || '0'} CAD</strong> is my price, not an unreviewed estimate.
         </span>
       </label>
+
+      {hasDuplicate && (
+        <label className="flex items-start gap-2 text-xs text-amber-900">
+          <input
+            type="checkbox"
+            checked={allowDuplicate}
+            onChange={(e) => setAllowDuplicate(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-slate-300"
+          />
+          <span>It’s a different product, so list it separately.</span>
+        </label>
+      )}
 
       <div className="flex gap-2">
         <button

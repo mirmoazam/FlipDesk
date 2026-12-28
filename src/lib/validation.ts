@@ -132,6 +132,11 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/heif',
 ]);
 
+export const itemQuantitySchema = z.number().int().min(1).max(100);
+
+export const MAX_VIDEOS_PER_ITEM = 3;
+export const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // Storage limit set by migration 0004
+
 export const MAX_PHOTOS_PER_ITEM = 12;
 export const MAX_SINGLE_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB after compression (or raw HEIC fallback)
 

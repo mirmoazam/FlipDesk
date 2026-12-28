@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   Camera,
   ImagePlus,
+  Video,
   X,
   ArrowLeft,
   ArrowRight,
@@ -22,6 +23,9 @@ import {
   processImageFile,
   type ProcessedPhoto,
 } from '@/lib/client/image-processor';
+import { uploadItemMedia } from '@/lib/client/media-upload';
+import { processVideoFile, type ProcessedVideo } from '@/lib/client/video-processor';
+import { MAX_VIDEOS_PER_ITEM } from '@/lib/validation';
 
 const MAX_PHOTOS = 12;
 
@@ -39,10 +43,18 @@ export function CaptureForm() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
+  const videoCameraRef = useRef<HTMLInputElement>(null);
+  const videoLibraryRef = useRef<HTMLInputElement>(null);
+  // Set once the item exists, so retrying a failed video never creates a second item.
+  const savedItemId = useRef<string | null>(null);
+
   const [photos, setPhotos] = useState<ProcessedPhoto[]>([]);
+  const [videos, setVideos] = useState<ProcessedVideo[]>([]);
+  const [videoStatus, setVideoStatus] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState('1');
   const [processingCount, setProcessingCount] = useState(0);
   const [label, setLabel] = useState('');
-  const [condition, setCondition] = useState<ItemCondition>('good');
+  const [condition, setCondition] = useState<ItemCondition>('open_box');
   const [notes, setNotes] = useState('');
   const [missingItems, setMissingItems] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -53,11 +65,14 @@ export function CaptureForm() {
   // Clean up object URLs on unmount to avoid memory leaks on iPhone Safari
   const photosRef = useRef<ProcessedPhoto[]>([]);
   photosRef.current = photos;
+  const videosRef = useRef<ProcessedVideo[]>([]);
+  videosRef.current = videos;
   useEffect(() => {
     return () => {
       for (const p of photosRef.current) {
         URL.revokeObjectURL(p.previewUrl);
       }
+      for (const v of videosRef.current) URL.revokeObjectURL(v.previewUrl);
     };
   }, []);
 
@@ -100,6 +115,55 @@ export function CaptureForm() {
     }
   }
 
+  async function handleVideoSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setVideoStatus('Preparing video…');
+    try {
+      const video = await processVideoFile(file, (f) =>
+        setVideoStatus(`Converting video… ${Math.round(f * 100)}%`)
+      );
+      setVideos((prev) => [...prev, video]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read that video.');
+    } finally {
+      setVideoStatus(null);
+    }
+  }
+
+  function removeVideo(id: string) {
+    const target = videos.find((v) => v.id === id);
+    if (target) URL.revokeObjectURL(target.previewUrl);
+    setVideos((prev) => prev.filter((v) => v.id !== id));
+  }
+
+  /** Uploads the remaining videos, then opens the item. */
+  async function finishSaving(itemId: string) {
+    for (const [i, video] of videos.entries()) {
+      const name = videos.length > 1 ? `video ${i + 1} of ${videos.length}` : 'video';
+      try {
+        await uploadItemMedia(itemId, 'video', video, (f) =>
+          setVideoStatus(`Uploading ${name}… ${Math.round(f * 100)}%`)
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Upload failed.';
+        setError(
+          `Your item is saved, but a video was not uploaded: ${reason} Tap Save to try again, or remove the video to continue without it.`
+        );
+        return;
+      } finally {
+        setVideoStatus(null);
+      }
+      // Dropped from the list so a retry only sends what is left.
+      setVideos((prev) => prev.filter((v) => v.id !== video.id));
+    }
+    setSavedNotice(true);
+    router.push(`/items/${itemId}`);
+    router.refresh();
+  }
+
   function removePhoto(id: string) {
     setPhotos((prev) => {
       const target = prev.find((p) => p.id === id);
@@ -121,10 +185,10 @@ export function CaptureForm() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (submitting || processingCount > 0) return;
+    if (submitting || processingCount > 0 || videoStatus) return;
 
-    if (photos.length === 0 && !sourceUrl.trim() && !notes.trim()) {
-      setError('Add at least one photo, a link, or notes before saving.');
+    if (photos.length === 0 && videos.length === 0 && !sourceUrl.trim() && !notes.trim()) {
+      setError('Add at least one photo, video, link, or note before saving.');
       return;
     }
 
@@ -132,12 +196,19 @@ export function CaptureForm() {
     setError(null);
 
     try {
+      if (savedItemId.current) {
+        await finishSaving(savedItemId.current);
+        return;
+      }
+
       const formData = new FormData();
       formData.append('label', label.trim());
       formData.append('condition', condition);
       formData.append('notes', notes.trim());
       formData.append('missing_items', missingItems.trim());
       formData.append('source_url', sourceUrl.trim());
+      formData.append('quantity', quantity || '1');
+      if (videos.length > 0) formData.append('has_videos', '1');
 
       const meta = photos.map((p) => ({
         originalName: p.originalName,
@@ -166,9 +237,8 @@ export function CaptureForm() {
         return;
       }
 
-      setSavedNotice(true);
-      router.push(`/items/${data.item.id}`);
-      router.refresh();
+      savedItemId.current = data.item.id;
+      await finishSaving(data.item.id);
     } catch {
       setError('Network error while uploading. Check your connection and try again.');
     } finally {
@@ -184,7 +254,7 @@ export function CaptureForm() {
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">Photos</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Photos &amp; Videos</h2>
             <p className="text-xs text-slate-500">
               HEIC auto-converted, rotation fixed &amp; compressed
             </p>
@@ -233,6 +303,78 @@ export function CaptureForm() {
             Choose Photos
           </button>
         </div>
+
+        <input
+          ref={videoCameraRef}
+          type="file"
+          accept="video/*"
+          capture="environment"
+          aria-label="Record video file"
+          onChange={handleVideoSelected}
+          className="hidden"
+        />
+        <input
+          ref={videoLibraryRef}
+          type="file"
+          accept="video/*"
+          aria-label="Choose video file"
+          onChange={handleVideoSelected}
+          className="hidden"
+        />
+        <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+          {(
+            [
+              ['Record Video', videoCameraRef, Video],
+              ['Choose Video', videoLibraryRef, ImagePlus],
+            ] as const
+          ).map(([text, ref, Icon]) => (
+            <button
+              key={text}
+              type="button"
+              onClick={() => ref.current?.click()}
+              disabled={videos.length >= MAX_VIDEOS_PER_ITEM || submitting || videoStatus !== null}
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-700 transition active:scale-[0.98] hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Icon className="h-4 w-4" />
+              {text}
+            </button>
+          ))}
+        </div>
+
+        {videoStatus && (
+          <div
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-xs font-medium text-brand-800"
+          >
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            {videoStatus} Keep this page open.
+          </div>
+        )}
+
+        {videos.map((video, idx) => (
+          <div key={video.id} className="relative mt-3 overflow-hidden rounded-xl bg-black">
+            <video
+              src={`${video.previewUrl}#t=0.1`}
+              controls
+              playsInline
+              preload="metadata"
+              aria-label={`Item video ${idx + 1}`}
+              className="max-h-72 w-full"
+            />
+            <span className="absolute left-1.5 top-1.5 rounded-md bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              {formatBytes(video.file.size)}
+            </span>
+            <button
+              type="button"
+              onClick={() => removeVideo(video.id)}
+              disabled={submitting}
+              aria-label={`Remove video ${idx + 1}`}
+              className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/75 text-white hover:bg-red-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
 
         {processingCount > 0 && (
           <div className="mt-3 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-xs font-medium text-brand-800">
@@ -342,6 +484,23 @@ export function CaptureForm() {
         </div>
 
         <div>
+          <label htmlFor="item-quantity" className="mb-1.5 block text-sm font-semibold text-slate-900">
+            Quantity
+          </label>
+          <input
+            id="item-quantity"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={100}
+            step={1}
+            value={quantity}
+            onChange={(e) => setQuantity(e.target.value)}
+            className="w-28 rounded-xl border border-slate-300 px-3.5 py-2.5 text-base text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+          />
+        </div>
+
+        <div>
           <label htmlFor="item-notes" className="mb-1.5 block text-sm font-semibold text-slate-900">
             Inspection Notes
           </label>
@@ -361,7 +520,8 @@ export function CaptureForm() {
             htmlFor="missing-items"
             className="mb-1.5 block text-sm font-semibold text-slate-900"
           >
-            Missing Items <span className="font-normal text-slate-400">(optional)</span>
+            Missing Items{' '}
+            <span className="font-normal text-slate-400">(leave blank if all parts are included)</span>
           </label>
           <input
             id="missing-items"
@@ -415,7 +575,7 @@ export function CaptureForm() {
 
       <button
         type="submit"
-        disabled={submitting || processingCount > 0}
+        disabled={submitting || processingCount > 0 || videoStatus !== null}
         className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brand-600 py-3.5 text-base font-semibold text-white shadow-md transition hover:bg-brand-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {submitting ? (

@@ -16,6 +16,7 @@ export type ItemCondition =
 
 export type SourceType =
   | 'photo'
+  | 'video'
   | 'url'
   | 'text'
   | 'screenshot'
@@ -97,6 +98,9 @@ export interface ItemRow {
   estimated_price_cad: number | null;
   sold_price_cad: number | null;
   sold_at: string | null;
+  /** Added by migration 0004; missing until it has been run. */
+  quantity?: number;
+  merged_into?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -130,6 +134,12 @@ export interface PhotoView {
     order?: number;
     convertedFromHeic?: boolean;
   };
+}
+
+export interface VideoView {
+  id: string;
+  signedUrl: string;
+  sizeBytes: number | null;
 }
 
 export interface ItemWithMedia extends ItemRow {

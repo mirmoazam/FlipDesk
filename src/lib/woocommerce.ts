@@ -13,6 +13,7 @@ interface WooProduct {
   status: string;
   permalink: string;
   images?: Array<{ id: number }>;
+  stock_quantity?: number | null;
 }
 
 class WooApiError extends Error {
@@ -92,6 +93,29 @@ async function findExistingProduct(sku: string, knownId?: string): Promise<WooPr
   return matches[0] ?? null;
 }
 
+export async function getWebsiteStock(
+  sku: string,
+  knownProductId?: string
+): Promise<{ productId: string; live: boolean; quantity: number } | null> {
+  const product = await findExistingProduct(sku, knownProductId);
+  return product
+    ? {
+        productId: String(product.id),
+        live: product.status === 'publish',
+        quantity: product.stock_quantity ?? 0,
+      }
+    : null;
+}
+
+/** Sets the total stock (not an increment) and touches nothing else on the product. */
+export async function setWebsiteQuantity(productId: string, quantity: number): Promise<void> {
+  await wooJson<WooProduct>('PUT', `/products/${encodeURIComponent(productId)}`, {
+    manage_stock: true,
+    stock_quantity: quantity,
+    sold_individually: quantity === 1,
+  });
+}
+
 export async function upsertWebsiteProduct(input: {
   sku: string;
   knownProductId?: string;
@@ -99,6 +123,8 @@ export async function upsertWebsiteProduct(input: {
   descriptionHtml: string;
   priceCad: number;
   status: WebsiteProductStatus;
+  /** Stock for a new product. An existing product keeps its stock. */
+  quantity: number;
   categoryId?: number;
   attributes: Record<string, string>;
   photos: Array<{ sourceId: string; url: string }>;
@@ -128,8 +154,14 @@ export async function upsertWebsiteProduct(input: {
     })),
     ...(input.categoryId ? { categories: [{ id: input.categoryId }] } : {}),
     ...(sendPhotos ? { images: input.photos.map((p) => ({ src: p.url, alt: input.title })) } : {}),
-    // One-off item. Stock is only set on creation, so an update never restocks a sold item.
-    ...(existing ? {} : { manage_stock: true, stock_quantity: 1, sold_individually: true }),
+    // Stock is only set on creation, so an update never restocks a sold item.
+    ...(existing
+      ? {}
+      : {
+          manage_stock: true,
+          stock_quantity: input.quantity,
+          sold_individually: input.quantity === 1,
+        }),
   };
 
   const saved = existing

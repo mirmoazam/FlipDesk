@@ -116,7 +116,7 @@ async function parseCaptureRequest(
     const conditionRaw = String(formData.get('condition') ?? '').trim();
     const conditionParsed = conditionRaw
       ? itemConditionSchema.safeParse(conditionRaw)
-      : { success: true as const, data: 'good' as const };
+      : { success: true as const, data: 'open_box' as const };
     if (!conditionParsed.success) {
       return { ok: false, error: 'Invalid condition value.' };
     }
@@ -229,7 +229,7 @@ async function parseCaptureRequest(
     input: {
       itemId: parsed.data.item_id ?? null,
       label: parsed.data.label ?? null,
-      condition: parsed.data.condition ?? 'good',
+      condition: parsed.data.condition ?? 'open_box',
       explicitSourceType: parsed.data.source_type,
       url: validatedUrl,
       pageTitle: parsed.data.page_title ?? null,

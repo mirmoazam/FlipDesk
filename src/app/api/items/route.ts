@@ -11,6 +11,7 @@ import {
   MAX_PHOTOS_PER_ITEM,
   MAX_SINGLE_PHOTO_BYTES,
   itemConditionSchema,
+  itemQuantitySchema,
   mimeToExtension,
   validateHttpUrl,
 } from '@/lib/validation';
@@ -150,6 +151,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Please select a valid item condition.' }, { status: 400 });
   }
 
+  const quantityParsed = itemQuantitySchema.safeParse(Number(formData.get('quantity') ?? 1));
+  if (!quantityParsed.success) {
+    return NextResponse.json({ error: 'Quantity must be from 1 to 100.' }, { status: 400 });
+  }
+
   let validatedUrl: string | null = null;
   if (sourceUrlRaw) {
     validatedUrl = validateHttpUrl(sourceUrlRaw);
@@ -165,9 +171,11 @@ export async function POST(req: NextRequest) {
     .getAll('photos')
     .filter((entry): entry is File => entry instanceof File && entry.size > 0);
 
-  if (files.length === 0 && !validatedUrl && !notes) {
+  // Videos are uploaded straight to storage right after the item exists.
+  const hasVideos = formData.get('has_videos') === '1';
+  if (files.length === 0 && !validatedUrl && !notes && !hasVideos) {
     return NextResponse.json(
-      { error: 'Add at least one photo, a link, or notes before saving.' },
+      { error: 'Add at least one photo, video, link, or note before saving.' },
       { status: 400 }
     );
   }
@@ -220,6 +228,8 @@ export async function POST(req: NextRequest) {
         missing_items: missingItems,
         source_url: validatedUrl,
         currency: 'CAD',
+        // Omitted at the default so capturing works before migration 0004 is run.
+        ...(quantityParsed.data > 1 ? { quantity: quantityParsed.data } : {}),
       })
       .select('*')
       .single();

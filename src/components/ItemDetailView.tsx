@@ -13,7 +13,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  ImageOff,
   Loader2,
   Pencil,
   Save,
@@ -36,8 +35,11 @@ import {
   type PhotoView,
   type ProductRow,
   type SourceRow,
+  type VideoView,
 } from '@/types/database';
-import { formatBytes } from '@/lib/client/image-processor';
+import type { ListedDuplicate } from '@/lib/duplicates';
+import { ItemMediaSection } from '@/components/ItemMediaSection';
+import { DuplicateNotice, QuantityPanel } from '@/components/QuantityPanel';
 import {
   EBAY_TITLE_MAX_CHARS,
   FACEBOOK_CONDITION_MAP,
@@ -53,6 +55,9 @@ import { PublishEverywherePanel } from '@/components/PublishEverywherePanel';
 interface ItemDetailPayload {
   item: ItemRow;
   photos: PhotoView[];
+  videos: VideoView[];
+  /** An already-listed item that is the same product, if any. */
+  duplicateOf: ListedDuplicate | null;
   amazonPhotos: AmazonPhotoRef[];
   urlSources: SourceRow[];
   captureSources: SourceRow[];
@@ -132,7 +137,7 @@ export function ItemDetailView({ id }: { id: string }) {
 
   // Inspection override draft state
   const [draftLabel, setDraftLabel] = useState('');
-  const [draftCondition, setDraftCondition] = useState<ItemCondition>('good');
+  const [draftCondition, setDraftCondition] = useState<ItemCondition>('open_box');
   const [draftNotes, setDraftNotes] = useState('');
   const [draftMissing, setDraftMissing] = useState('');
   const [draftStatus, setDraftStatus] = useState<ItemStatus>('captured');
@@ -206,6 +211,8 @@ export function ItemDetailView({ id }: { id: string }) {
     const normalized: ItemDetailPayload = {
       item: json.item,
       photos: json.photos ?? [],
+      videos: json.videos ?? [],
+      duplicateOf: json.duplicateOf ?? null,
       amazonPhotos: json.amazonPhotos ?? [],
       urlSources: json.urlSources ?? [],
       captureSources: json.captureSources ?? [],
@@ -557,7 +564,7 @@ export function ItemDetailView({ id }: { id: string }) {
     );
   }
 
-  const { item, photos, amazonPhotos, urlSources, captureSources, screenshotUrls, claims, listings } = data;
+  const { item, photos, videos, duplicateOf, amazonPhotos, urlSources, captureSources, screenshotUrls, claims, listings } = data;
   const title = item.label || 'Untitled item';
   const approvedCount = claims.filter((c) => c.status === 'approved').length;
   const pendingCount = claims.filter((c) => c.status === 'pending').length;
@@ -618,13 +625,33 @@ export function ItemDetailView({ id }: { id: string }) {
         </div>
       )}
 
+      {item.merged_into && (
+        <p className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+          Counted in{' '}
+          <Link href={`/items/${item.merged_into}`} className="font-semibold underline">
+            another listing’s quantity
+          </Link>
+          , so it is not posted separately.
+        </p>
+      )}
+      {duplicateOf && (
+        <DuplicateNotice
+          key={duplicateOf.id}
+          itemId={item.id}
+          itemQuantity={item.quantity ?? 1}
+          duplicate={duplicateOf}
+          onUpdated={fetchDetail}
+          onError={(msg) => setError(msg)}
+        />
+      )}
+
       {/* Tabs */}
       <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
         {(
           [
             ['review', `Review (${claims.length})`],
             ['listings', `Listings (${listings.length})`],
-            ['sources', `Photos (${photos.length || amazonPhotos.length})`],
+            ['sources', `Photos (${(photos.length || amazonPhotos.length) + videos.length})`],
           ] as Array<[ActiveTab, string]>
         ).map(([tab, label]) => (
           <button
@@ -755,7 +782,7 @@ export function ItemDetailView({ id }: { id: string }) {
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                  Missing / Not Included Items (Override)
+                  Missing / Not Included Items (blank = all parts included)
                 </label>
                 <input
                   type="text"
@@ -1151,10 +1178,22 @@ export function ItemDetailView({ id }: { id: string }) {
             </div>
           </section>
 
-          {listings.length > 0 && (
+          {!item.merged_into && (
+            <QuantityPanel
+              itemId={item.id}
+              quantity={item.quantity ?? 1}
+              isSold={item.status === 'sold'}
+              onUpdated={fetchDetail}
+              onError={(msg) => setError(msg)}
+            />
+          )}
+
+          {listings.length > 0 && !item.merged_into && (
             <PublishEverywherePanel
               itemId={item.id}
               isSold={item.status === 'sold'}
+              hasVideo={videos.length > 0}
+              hasDuplicate={duplicateOf !== null}
               listings={listings}
               drafts={listingDrafts}
               onUpdated={fetchDetail}
@@ -1389,49 +1428,15 @@ export function ItemDetailView({ id }: { id: string }) {
       {/* TAB 3: PHOTOS & SOURCES */}
       {activeTab === 'sources' && (
         <div className="space-y-4">
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="mb-3 text-sm font-semibold text-slate-900">
-              Your Private Photos ({photos.length})
-            </h2>
-            {photos.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-xl bg-slate-50 py-8 text-xs text-slate-400">
-                <ImageOff className="mb-1.5 h-5 w-5" />
-                No personal photos uploaded
-                {amazonPhotos.length > 0 && (
-                  <span className="mt-1 text-amber-700">
-                    Amazon reference photos will be used as fallback in Listings.
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {photos.map((photo, idx) => (
-                  <a
-                    key={photo.id}
-                    href={photo.signedUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
-                  >
-                    <div className="aspect-square bg-slate-100">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={photo.signedUrl}
-                        alt={`${title} photo ${idx + 1}`}
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between px-2 py-1 text-[10px] text-slate-500">
-                      <span>Photo {idx + 1}</span>
-                      {typeof photo.metadata.sizeBytes === 'number' && (
-                        <span>{formatBytes(photo.metadata.sizeBytes)}</span>
-                      )}
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
-          </section>
+          <ItemMediaSection
+            itemId={item.id}
+            title={title}
+            photos={photos}
+            videos={videos}
+            hasAmazonFallback={amazonPhotos.length > 0}
+            onUpdated={fetchDetail}
+            onError={(msg) => setError(msg)}
+          />
 
           {amazonPhotos.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

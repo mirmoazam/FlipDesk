@@ -4,6 +4,7 @@ import { requireApiAuth } from '@/lib/auth/guard';
 import { getServerEnv } from '@/lib/env';
 import { createSignedMediaUrl, getSupabaseAdmin } from '@/lib/supabase/server';
 import { itemConditionSchema, itemStatusSchema } from '@/lib/validation';
+import { findListedDuplicate, type ListedDuplicate } from '@/lib/duplicates';
 import { buildProductSnapshot } from '@/lib/listing-generator';
 import type {
   AmazonPhotoRef,
@@ -13,6 +14,7 @@ import type {
   PhotoView,
   ProductRow,
   SourceRow,
+  VideoView,
 } from '@/types/database';
 
 const uuidSchema = z.string().uuid();
@@ -88,6 +90,16 @@ export async function GET(
     }
   }
 
+  const videos: VideoView[] = [];
+  for (const src of typedSources) {
+    if (src.type !== 'video' || !src.storage_path) continue;
+    const signedUrl = await createSignedMediaUrl(src.storage_path);
+    if (signedUrl) {
+      const size = src.metadata?.sizeBytes;
+      videos.push({ id: src.id, signedUrl, sizeBytes: typeof size === 'number' ? size : null });
+    }
+  }
+
   const urlSources = typedSources.filter((s) => s.type === 'url');
   const captureSources = typedSources.filter((s) =>
     ['shortcut', 'text', 'screenshot', 'playwright'].includes(s.type)
@@ -115,6 +127,14 @@ export async function GET(
       .order('updated_at', { ascending: false }),
   ]);
 
+  // Only worth checking while this item has no live listing of its own.
+  const typedItem = item as ItemRow;
+  let duplicateOf: ListedDuplicate | null = null;
+  const hasLiveListing = ((listingsData ?? []) as ListingRow[]).some((l) => l.status === 'posted');
+  if (!typedItem.merged_into && typedItem.status !== 'sold' && !hasLiveListing) {
+    duplicateOf = await findListedDuplicate(typedItem).catch(() => null);
+  }
+
   const screenshotUrls: Record<string, string> = {};
   for (const src of captureSources) {
     if (src.storage_path) {
@@ -128,6 +148,8 @@ export async function GET(
   return NextResponse.json({
     item: item as ItemRow,
     photos,
+    videos,
+    duplicateOf,
     amazonPhotos,
     urlSources,
     captureSources,

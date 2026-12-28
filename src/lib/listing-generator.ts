@@ -7,6 +7,7 @@ import {
   FIELD_LABELS,
   WEBSITE_TITLE_MAX_CHARS,
 } from '@/lib/marketplace-fields';
+import { inclusionLine, missingItemsText } from '@/lib/inclusions';
 import type { ClaimRow, ItemCondition, ItemRow, ListingPlatform } from '@/types/database';
 import { CONDITION_LABELS } from '@/types/database';
 
@@ -123,7 +124,7 @@ export function buildProductSnapshot(
     specs,
     // User inspection ALWAYS overrides extracted claims for condition & accessories.
     condition: item.condition,
-    missing_items: item.missing_items.trim(),
+    missing_items: missingItemsText(item.missing_items),
     approved_notes: item.notes.trim(),
     estimated_low_cad: est.low,
     estimated_high_cad: est.high,
@@ -231,9 +232,8 @@ export function generateListingsFromApprovedFacts(
   if (item.notes.trim()) {
     ebayDescParts.push(`Inspection Notes: ${item.notes.trim()}`);
   }
-  if (item.missing_items.trim()) {
-    ebayDescParts.push(`Missing / Not Included: ${item.missing_items.trim()}`);
-  }
+  const inclusion = inclusionLine(item);
+  if (inclusion) ebayDescParts.push(inclusion);
   if (specLines.length > 0) {
     ebayDescParts.push('', 'Approved Product Details:', ...specLines);
   }
@@ -255,9 +255,7 @@ export function generateListingsFromApprovedFacts(
   if (item.notes.trim()) {
     fbDescParts.push(`Notes: ${item.notes.trim()}`);
   }
-  if (item.missing_items.trim()) {
-    fbDescParts.push(`Note (Missing / Not Included): ${item.missing_items.trim()}`);
-  }
+  if (inclusion) fbDescParts.push(inclusion);
   if (specLines.length > 0) {
     fbDescParts.push('', 'Details:', ...specLines);
   }
@@ -274,9 +272,7 @@ export function generateListingsFromApprovedFacts(
   if (item.notes.trim()) {
     websiteDescParts.push(`Notes: ${item.notes.trim()}`);
   }
-  if (item.missing_items.trim()) {
-    websiteDescParts.push(`Missing / Not Included: ${item.missing_items.trim()}`);
-  }
+  if (inclusion) websiteDescParts.push(inclusion);
   if (specLines.length > 0) {
     websiteDescParts.push('', 'Details:', ...specLines);
   }
