@@ -43,6 +43,44 @@ export function ItemDetailView({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [queuingSourceId, setQueuingSourceId] = useState<string | null>(null);
+
+  async function refreshDetail() {
+    const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    const json = (await res.json().catch(() => ({}))) as Partial<ItemDetailPayload>;
+    if (res.ok && json.item) {
+      setData({
+        item: json.item,
+        photos: json.photos ?? [],
+        urlSources: json.urlSources ?? [],
+        captureSources: json.captureSources ?? [],
+        screenshotUrls: json.screenshotUrls ?? {},
+        claims: json.claims ?? [],
+      });
+    }
+  }
+
+  async function handleQueueUrl(sourceId: string) {
+    setQueuingSourceId(sourceId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/items/${encodeURIComponent(id)}/queue-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source_id: sourceId }),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(json.error ?? 'Failed to queue URL.');
+        return;
+      }
+      await refreshDetail();
+    } catch {
+      setError('Network error while queuing URL.');
+    } finally {
+      setQueuingSourceId(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -252,6 +290,32 @@ export function ItemDetailView({ id }: { id: string }) {
                   Capture status: <span className="font-semibold">{src.capture_status}</span>
                   {src.last_error ? ` — ${src.last_error}` : ''}
                 </p>
+                {src.capture_status !== 'pending' && src.capture_status !== 'processing' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleQueueUrl(src.id)}
+                    disabled={queuingSourceId === src.id}
+                    className="mt-2 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    {queuingSourceId === src.id ? 'Queuing…' : 'Queue for Local Worker'}
+                  </button>
+                )}
+                {src.capture_status === 'failed' && (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+                    <p className="font-medium">
+                      Automatic capture was blocked or failed. Please take a screenshot of the
+                      product page and upload it instead.
+                    </p>
+                    <Link
+                      href={`/capture/source?item_id=${encodeURIComponent(item.id)}${
+                        src.url ? `&url=${encodeURIComponent(src.url)}` : ''
+                      }`}
+                      className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                    >
+                      Upload Screenshot
+                    </Link>
+                  </div>
+                )}
               </div>
             </div>
           ))}

@@ -1,8 +1,8 @@
-# FlipDesk (Phase 2)
+# FlipDesk (Phase 3)
 
 A mobile-first **Next.js (App Router) PWA** in TypeScript for a personal reselling experiment in **Canada (CAD)**. Built for **Vercel** deployment with **Supabase** Postgres and private photo storage.
 
-> **Build status:** Phase 1 + Phase 2 complete (`/api/capture`, Gemini structured JSON extraction with verbatim quote verification & prompt-injection defense, manual source extraction UI, and iOS Safari Share Sheet Shortcut guide). Phases 3–4 will follow after testing and go-ahead.
+> **Build status:** Phases 1–3 complete (PWA + Supabase + private storage + rate-limited PIN auth, `/api/capture` + Gemini structured extraction + eBay/Marketplace prep + iOS Shortcut, and standalone local Playwright visible-Chromium worker). Phase 4 (review/listing generator/dashboard/CSV) will follow after testing and go-ahead.
 
 ---
 
@@ -206,3 +206,41 @@ Once Phase 1 passes your checks, give the go-ahead for **Phase 2** (`/api/captur
    - Attach a product spec screenshot → confirm it saves to private `flipdesk-media` and extracts claims prefixed with `SCREENSHOT:`.
 
 Once Phase 2 passes your checks, give the go-ahead for **Phase 3** (local Node Playwright worker with visible Chromium).
+
+---
+
+## 7. Phase 3 — Local Playwright Worker (Visible Chromium)
+
+Located in `worker/` as a **standalone** package so Vercel never tries to bundle Playwright or Chromium.
+
+### Guardrails (Enforced in Code)
+- **Visible Chromium window** (`headless: false`).
+- **One page at a time** — serial polling loop with atomic job claiming on `sources` (`type = 'url'`, `capture_status = 'pending'`).
+- **User-submitted URLs only** — validates `http://` / `https://`, blocks private/local hosts, and aborts cross-origin top-level navigations.
+- **No logins, no crawling, no stealth plugins, no proxies, no CAPTCHA solving.**
+- **Block detection:** On HTTP `401/403/429/503`, login redirects, robot/CAPTCHA markers, or empty pages, the worker immediately marks `sources.capture_status = 'failed'`, logs `capture_job_blocked` in `events`, and prompts you inside the app to upload a screenshot.
+
+### Setup & Run
+```powershell
+cd "F:\MirX Trading\FlipDesk\worker"
+npm install
+npm run install-browser     # Downloads Playwright Chromium
+# Optional: Copy-Item .env.example .env (otherwise falls back to ../.env.local)
+npm run once                # Process at most 1 pending URL job and exit
+# or:
+npm start                   # Keep polling serially (Ctrl+C exits cleanly)
+```
+
+### Phase 3 Testing Checklist
+1. Open an item with a product link (or click **Queue for Local Worker** on a linked URL row on `/items/[id]`).
+2. Confirm the URL row shows `capture_status: pending`.
+3. Run `npm run once` inside `worker/`:
+   - A **visible Chromium window** opens your submitted URL only.
+   - If the page loads normally, it reads visible specs/bullets/price/images and posts to `POST /api/capture` (running Gemini extraction + quote verification + ASIN dedup automatically).
+   - Confirm new claims appear on `/items/[id]` and the URL row becomes `extracted`.
+   - Confirm reference Amazon image URLs (if found) are saved as `sources` rows with `type = 'amazon_photo'` (for Phase 4 fallback).
+4. If the site blocks or shows a CAPTCHA:
+   - Confirm the worker closes the page immediately (never attempts to solve it), marks the URL source `failed`, and `/items/[id]` displays the **Upload Screenshot** prompt.
+5. Note: In **eBay & Marketplace Prep** on `/items/[id]`, see the readiness checklist update automatically as new facts (Brand, Model, Weight, Dimensions, Items Included, Retail Price Seen CAD) are captured!
+
+Once Phase 3 passes your checks, give the go-ahead for **Phase 4** (review screen with approve/reject & conflict resolution, approved-facts-only eBay ≤80-char + FB Marketplace listing generator, copy buttons, Save/Share Photos with Amazon fallback, dashboard, and CSV export).

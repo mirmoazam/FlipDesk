@@ -1,0 +1,26 @@
+{
+  "name": "flipdesk-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local visible-Chromium Playwright worker for FlipDesk (one page at a time, no stealth/proxies/logins/CAPTCHA solving)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "once": "tsx src/index.ts --once",
+    "typecheck": "tsc --noEmit",
+    "install-browser": "playwright install chromium"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "dotenv": "^16.4.7",
+    "playwright": "^1.51.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
