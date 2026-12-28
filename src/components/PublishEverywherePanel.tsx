@@ -386,7 +386,7 @@ export function PublishEverywherePanel({
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-semibold text-slate-800 disabled:opacity-50"
         >
           {busy === 'draft' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          Save drafts
+          Send drafts to eBay &amp; website
         </button>
         <button
           type="button"

@@ -1340,7 +1340,7 @@ export function ItemDetailView({ id }: { id: string }) {
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    Save {PLATFORM_LABELS[listing.platform]} Edits
+                    Save text in FlipDesk only
                   </button>
 
                   {listing.platform === 'website' &&

@@ -310,7 +310,7 @@ Personal Facebook Marketplace does **not** expose a public API, and automated lo
 
 ## 10. Phase 6 — Post Everywhere (eBay + FrugalXPress + Facebook)
 
-The **Listings** tab has a **Post everywhere** panel. Confirm one CAD price, then **Save drafts** or **Publish live**:
+The **Listings** tab has a **Post everywhere** panel. Confirm one CAD price, then **Send drafts to eBay & website** or **Publish live**:
 
 - **eBay Canada**: creates or updates the offer, then publishes it (setup in section 9).
 - **FrugalXPress**: creates or updates a WooCommerce product (stock 1) with your photos.
@@ -325,7 +325,7 @@ Each channel succeeds or fails on its own. Tapping again is safe: items are matc
 
 ### Testing Checklist
 1. Open an item with approved facts → **Listings**. For an item with older drafts, tap **Add draft** beside FrugalXPress (your other edits are kept).
-2. Tick only **FrugalXPress**, confirm the price, tap **Save drafts**, and check the product in WooCommerce → Products.
+2. Tick only **FrugalXPress**, confirm the price, tap **Send drafts to eBay & website**, and check the product in WooCommerce → Products.
 3. Tap **Publish live** and open the **View** link.
 4. Test eBay with `EBAY_ENV=sandbox` first, then switch to `production` with production keys.
 
