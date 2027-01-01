@@ -18,6 +18,7 @@ const pushSchema = z.discriminatedUnion('action', [
     action: z.literal('create_draft'),
     listing_id: z.string().uuid(),
     category_id: z.string().trim().min(1).max(32),
+    category_picked: z.boolean().optional(),
     confirmed_price_cad: z.number().positive().max(1_000_000),
     price_confirmed: z.literal(true, {
       errorMap: () => ({ message: 'Confirm the CAD listing price before pushing to eBay.' }),
@@ -104,7 +105,11 @@ export async function POST(
     }
 
     const sku = listingSku(item);
-    const conditionDesc = [item.notes.trim(), inclusionLine(item)].filter(Boolean).join(' | ');
+    const conditionDesc = [
+      item.condition === 'open_box' ? 'Open box' : '',
+      item.notes.trim(),
+      inclusionLine(item),
+    ].filter(Boolean).join(' | ');
 
     try {
       const created = await upsertEbayOffer({
@@ -126,6 +131,7 @@ export async function POST(
         _ebay_sku: created.sku,
         _ebay_offer_id: created.offerId,
         _ebay_category_id: parsed.data.category_id,
+        _ebay_category_picked: parsed.data.category_picked ? '1' : '',
         _ebay_env: created.env,
       };
       // A listing from the sandbox means nothing in production (and vice versa).

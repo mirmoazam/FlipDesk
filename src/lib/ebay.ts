@@ -1,7 +1,7 @@
 import { getServerEnv } from '@/lib/env';
 import { httpsRequest } from '@/lib/https-request';
 import { textToHtml } from '@/lib/listing-push';
-import type { ItemCondition } from '@/types/database';
+import { CONDITION_LABELS, type ItemCondition } from '@/types/database';
 
 /**
  * Official eBay Sell REST API client (Canada: EBAY_CA).
@@ -14,22 +14,24 @@ const EBAY_OAUTH_SCOPES = [
   'https://api.ebay.com/oauth/api_scope/sell.account.readonly',
 ].join(' ');
 
-// Official eBay ConditionEnum values for Inventory API
-const EBAY_INVENTORY_CONDITION_ENUM: Record<ItemCondition, string> = {
-  new: 'NEW',
-  open_box: 'NEW_OTHER',
-  like_new: 'LIKE_NEW',
-  good: 'USED_GOOD',
-  fair: 'USED_ACCEPTABLE',
-  for_parts: 'FOR_PARTS_OR_NOT_WORKING',
-};
+// eBay's ConditionEnum value and matching condition ID
+type EbayCondition = { value: string; id: string };
+const EBAY_NEW_OTHER: EbayCondition = { value: 'NEW_OTHER', id: '1500' };
+const EBAY_LIKE_NEW: EbayCondition = { value: 'LIKE_NEW', id: '2750' };
+const EBAY_USED: EbayCondition = { value: 'USED_EXCELLENT', id: '3000' }; // Shown as "Used"
 
-// eBay condition IDs, used to check what a category accepts before publishing
-const EBAY_CONDITION_IDS: Record<string, string> = {
-  LIKE_NEW: '2750',
-  USED_EXCELLENT: '3000', // Shown to buyers simply as "Used" in most categories
-  USED_GOOD: '5000',
-  USED_ACCEPTABLE: '6000',
+/**
+ * What to send for each condition, best match first. Categories differ: pet
+ * supplies, for example, take only New or Used. A later choice may only ever be
+ * more cautious, so an opened item is never called New.
+ */
+const EBAY_CONDITION_CHOICES: Record<ItemCondition, EbayCondition[]> = {
+  new: [{ value: 'NEW', id: '1000' }],
+  open_box: [EBAY_NEW_OTHER, EBAY_LIKE_NEW, EBAY_USED],
+  like_new: [EBAY_LIKE_NEW, EBAY_USED],
+  good: [{ value: 'USED_GOOD', id: '5000' }, EBAY_USED],
+  fair: [{ value: 'USED_ACCEPTABLE', id: '6000' }, EBAY_USED],
+  for_parts: [{ value: 'FOR_PARTS_OR_NOT_WORKING', id: '7000' }],
 };
 
 class EbayApiError extends Error {
@@ -278,9 +280,7 @@ async function ebayApiJson<T>(
   return JSON.parse(res.body) as T;
 }
 
-export async function getEbayCategorySuggestions(query: string): Promise<
-  Array<{ categoryId: string; categoryName: string; path: string }>
-> {
+async function getCategoryTreeId(): Promise<string> {
   const { ebay } = getServerEnv();
   if (!cachedTreeId || cachedTreeId.marketplaceId !== ebay.marketplaceId || cachedTreeId.env !== ebay.env) {
     const tree = await ebayApiJson<{ categoryTreeId?: string }>(
@@ -297,7 +297,13 @@ export async function getEbayCategorySuggestions(query: string): Promise<
       env: ebay.env,
     };
   }
+  return cachedTreeId.id;
+}
 
+export async function getEbayCategorySuggestions(query: string): Promise<
+  Array<{ categoryId: string; categoryName: string; path: string }>
+> {
+  const treeId = await getCategoryTreeId();
   const data = await ebayApiJson<{
     categorySuggestions?: Array<{
       category?: { categoryId?: string; categoryName?: string };
@@ -306,7 +312,7 @@ export async function getEbayCategorySuggestions(query: string): Promise<
   }>(
     'GET',
     `/commerce/taxonomy/v1/category_tree/${encodeURIComponent(
-      cachedTreeId.id
+      treeId
     )}/get_category_suggestions?q=${encodeURIComponent(query)}`,
     undefined,
     'app'
@@ -326,6 +332,26 @@ export async function getEbayCategorySuggestions(query: string): Promise<
         path: [...ancestors, s.category!.categoryName!].join(' > '),
       };
     });
+}
+
+/** Name of a category chosen earlier, or null when eBay cannot say. */
+export async function getEbayCategoryName(categoryId: string): Promise<string | null> {
+  try {
+    const treeId = await getCategoryTreeId();
+    const data = await ebayApiJson<{
+      categorySubtreeNode?: { category?: { categoryName?: string } };
+    }>(
+      'GET',
+      `/commerce/taxonomy/v1/category_tree/${encodeURIComponent(
+        treeId
+      )}/get_category_subtree?category_id=${encodeURIComponent(categoryId)}`,
+      undefined,
+      'app'
+    );
+    return data.categorySubtreeNode?.category?.categoryName ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getEbayPoliciesAndLocations() {
@@ -360,23 +386,18 @@ export async function getEbayPoliciesAndLocations() {
   };
 }
 
-/**
- * Many categories accept only a generic "Used" rather than the graded values
- * (Like New / Good / Acceptable). Falls back to that when the category requires
- * it. New, open-box and for-parts items are never relabelled.
- */
-async function resolveEbayCondition(condition: ItemCondition, categoryId: string): Promise<string> {
-  const preferred = EBAY_INVENTORY_CONDITION_ENUM[condition];
-  const preferredId = EBAY_CONDITION_IDS[preferred];
-  if (!preferredId) return preferred;
-
+/** The closest condition this category accepts, and what eBay calls it. */
+export async function resolveEbayCondition(
+  condition: ItemCondition,
+  categoryId: string
+): Promise<{ value: string; label: string | null; exact: boolean }> {
+  const choices = EBAY_CONDITION_CHOICES[condition];
   const { ebay } = getServerEnv();
+
+  let allowed: Array<{ conditionId?: string; conditionDescription?: string }> = [];
   try {
     const data = await ebayApiJson<{
-      itemConditionPolicies?: Array<{
-        categoryId?: string;
-        itemConditions?: Array<{ conditionId?: string }>;
-      }>;
+      itemConditionPolicies?: Array<{ categoryId?: string; itemConditions?: typeof allowed }>;
     }>(
       'GET',
       `/sell/metadata/v1/marketplace/${encodeURIComponent(
@@ -385,15 +406,25 @@ async function resolveEbayCondition(condition: ItemCondition, categoryId: string
       undefined,
       'app'
     );
-    const policy = data.itemConditionPolicies?.find((p) => p.categoryId === categoryId);
-    const allowed = new Set((policy?.itemConditions ?? []).map((c) => c.conditionId));
-    if (!allowed.has(preferredId) && allowed.has(EBAY_CONDITION_IDS.USED_EXCELLENT)) {
-      return 'USED_EXCELLENT';
-    }
+    allowed = data.itemConditionPolicies?.find((p) => p.categoryId === categoryId)?.itemConditions ?? [];
   } catch {
-    // Lookup is best-effort; eBay validates the condition again on publish.
+    // Best-effort; eBay validates the condition again on publish.
   }
-  return preferred;
+  if (allowed.length === 0) return { value: choices[0].value, label: null, exact: true };
+
+  for (const choice of choices) {
+    const match = allowed.find((c) => c.conditionId === choice.id);
+    if (match) {
+      return {
+        value: choice.value,
+        label: match.conditionDescription ?? null,
+        exact: choice === choices[0],
+      };
+    }
+  }
+  throw new Error(
+    `This eBay category does not accept ${CONDITION_LABELS[condition]} items. Change the eBay category.`
+  );
 }
 
 /** eBay answers 404 for a SKU it does not have. */
@@ -578,6 +609,7 @@ export async function upsertEbayOffer(input: {
   // Re-sending text or photos must never restock units that have already sold.
   const quantity = existing?.live ? existing.quantity : input.quantity;
 
+  const condition = await resolveEbayCondition(input.condition, input.categoryId);
   const imageUrls = await uploadEbayPhotos(input.imageUrls.slice(0, 12));
 
   // Convert item specifics map into Inventory API aspects format
@@ -597,7 +629,7 @@ export async function upsertEbayOffer(input: {
           quantity,
         },
       },
-      condition: await resolveEbayCondition(input.condition, input.categoryId),
+      condition: condition.value,
       conditionDescription: input.conditionDescription?.slice(0, 1000) || undefined,
       product: {
         title: input.title.slice(0, 80),

@@ -11,7 +11,7 @@ import {
   Send,
   ShieldAlert,
 } from 'lucide-react';
-import { EbayCategoryPicker, useEbayStatus } from '@/components/EbayCategoryPicker';
+import { EbayCategoryPicker, initialEbayCategory, useEbayStatus } from '@/components/EbayCategoryPicker';
 import type { ListingRow } from '@/types/database';
 
 interface EbayPushPanelProps {
@@ -34,7 +34,7 @@ export function EbayPushPanel({
   onToast,
 }: EbayPushPanelProps) {
   const status = useEbayStatus();
-  const [categoryId, setCategoryId] = useState(listing.item_specifics._ebay_category_id ?? '');
+  const [category, setCategory] = useState(() => initialEbayCategory(listing));
   const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [busyAction, setBusyAction] = useState<'draft' | 'publish' | null>(null);
 
@@ -48,8 +48,8 @@ export function EbayPushPanel({
       onError('Enter a valid CAD listing price first.');
       return;
     }
-    if (!categoryId.trim()) {
-      onError('Select or enter an eBay Category ID first.');
+    if (!category.id) {
+      onError('FlipDesk could not choose an eBay category yet. Tap Change beside it.');
       return;
     }
     if (!priceConfirmed) {
@@ -65,7 +65,8 @@ export function EbayPushPanel({
         body: JSON.stringify({
           action: 'create_draft',
           listing_id: listing.id,
-          category_id: categoryId.trim(),
+          category_id: category.id,
+          category_picked: category.picked,
           confirmed_price_cad: priceNum,
           price_confirmed: true,
         }),
@@ -163,10 +164,11 @@ export function EbayPushPanel({
       ) : (
         <div className="space-y-2.5">
           <EbayCategoryPicker
-            initialQuery={draftTitle}
-            value={categoryId}
-            onChange={setCategoryId}
-            onError={onError}
+            itemId={itemId}
+            title={draftTitle}
+            value={category.id}
+            savedId={listing.item_specifics._ebay_category_id ?? ''}
+            onChange={setCategory}
           />
 
           <label className="flex items-start gap-2 text-[11px] text-slate-700">

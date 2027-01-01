@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Plus, Rocket } from 'lucide-react';
-import { EbayCategoryPicker, useEbayStatus } from '@/components/EbayCategoryPicker';
+import {
+  EbayCategoryPicker,
+  initialEbayCategory,
+  useEbayStatus,
+} from '@/components/EbayCategoryPicker';
 import { PLATFORM_LABELS, type ListingPlatform, type ListingRow } from '@/types/database';
 
 const PLATFORMS: ListingPlatform[] = ['ebay', 'website', 'facebook'];
@@ -71,7 +75,7 @@ export function PublishEverywherePanel({
   );
   const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [priceConfirmed, setPriceConfirmed] = useState(false);
-  const [ebayCategoryId, setEbayCategoryId] = useState(ebay?.item_specifics._ebay_category_id ?? '');
+  const [ebayCategory, setEbayCategory] = useState(() => initialEbayCategory(ebay));
   const [websiteCategoryId, setWebsiteCategoryId] = useState(
     website?.item_specifics._woo_category_id ?? ''
   );
@@ -171,7 +175,8 @@ export function PublishEverywherePanel({
     await sendJson(`${base}/ebay-push`, 'POST', {
       action: 'create_draft',
       listing_id: listing.id,
-      category_id: ebayCategoryId.trim(),
+      category_id: ebayCategory.id,
+      category_picked: ebayCategory.picked,
       confirmed_price_cad: priceCad,
       price_confirmed: true,
       allow_duplicate: allowDuplicate,
@@ -197,8 +202,8 @@ export function PublishEverywherePanel({
       onError('Enter a valid CAD price.');
       return;
     }
-    if (active.includes('ebay') && !ebayCategoryId.trim()) {
-      onError('Pick an eBay category, or untick eBay.');
+    if (active.includes('ebay') && !ebayCategory.id) {
+      onError('FlipDesk could not choose an eBay category yet. Tap Change beside it, or untick eBay.');
       return;
     }
     if (mode === 'publish') {
@@ -356,10 +361,11 @@ export function PublishEverywherePanel({
 
       {active.includes('ebay') && ebay && (
         <EbayCategoryPicker
-          initialQuery={ebay.title}
-          value={ebayCategoryId}
-          onChange={setEbayCategoryId}
-          onError={onError}
+          itemId={itemId}
+          title={ebay.title}
+          value={ebayCategory.id}
+          savedId={ebay.item_specifics._ebay_category_id ?? ''}
+          onChange={setEbayCategory}
         />
       )}
 

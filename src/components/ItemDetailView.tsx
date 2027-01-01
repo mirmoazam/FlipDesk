@@ -30,7 +30,6 @@ import {
   type ClaimRow,
   type ItemCondition,
   type ItemRow,
-  type ItemStatus,
   type ListingRow,
   type PhotoView,
   type ProductRow,
@@ -77,15 +76,6 @@ const CONDITION_ORDER: ItemCondition[] = [
   'good',
   'fair',
   'for_parts',
-];
-
-const STATUS_ORDER: ItemStatus[] = [
-  'captured',
-  'enriched',
-  'needs_review',
-  'ready',
-  'listed',
-  'sold',
 ];
 
 function CopyButton({
@@ -143,7 +133,7 @@ export function ItemDetailView({ id }: { id: string }) {
   const [draftCondition, setDraftCondition] = useState<ItemCondition>('open_box');
   const [draftNotes, setDraftNotes] = useState('');
   const [draftMissing, setDraftMissing] = useState('');
-  const [draftStatus, setDraftStatus] = useState<ItemStatus>('captured');
+  const [changingSold, setChangingSold] = useState(false);
   const [draftEstPrice, setDraftEstPrice] = useState('');
   const [draftSoldPrice, setDraftSoldPrice] = useState('');
   const [savingInspection, setSavingInspection] = useState(false);
@@ -158,7 +148,7 @@ export function ItemDetailView({ id }: { id: string }) {
   const [generatingListings, setGeneratingListings] = useState(false);
   const [savingListingId, setSavingListingId] = useState<string | null>(null);
   const [listingDrafts, setListingDrafts] = useState<
-    Record<string, { title: string; description: string; price: string; status: 'draft' | 'posted' | 'sold' }>
+    Record<string, { title: string; description: string; price: string }>
   >({});
 
   // Photo export / queue / delete state
@@ -176,7 +166,6 @@ export function ItemDetailView({ id }: { id: string }) {
     setDraftCondition(payload.item.condition);
     setDraftNotes(payload.item.notes ?? '');
     setDraftMissing(payload.item.missing_items ?? '');
-    setDraftStatus(payload.item.status);
     setDraftEstPrice(
       payload.item.estimated_price_cad !== null && payload.item.estimated_price_cad !== undefined
         ? String(payload.item.estimated_price_cad)
@@ -190,14 +179,13 @@ export function ItemDetailView({ id }: { id: string }) {
 
     const drafts: Record<
       string,
-      { title: string; description: string; price: string; status: 'draft' | 'posted' | 'sold' }
+      { title: string; description: string; price: string }
     > = {};
     for (const l of payload.listings) {
       drafts[l.id] = {
         title: l.title,
         description: l.description,
         price: l.price_estimate_cad !== null ? String(l.price_estimate_cad) : '',
-        status: l.status,
       };
     }
     setListingDrafts(drafts);
@@ -289,7 +277,6 @@ export function ItemDetailView({ id }: { id: string }) {
           condition: draftCondition,
           notes: draftNotes,
           missing_items: draftMissing,
-          status: draftStatus,
           estimated_price_cad: estNum,
           sold_price_cad: soldNum,
         }),
@@ -305,6 +292,65 @@ export function ItemDetailView({ id }: { id: string }) {
       setError('Network error while saving inspection.');
     } finally {
       setSavingInspection(false);
+    }
+  }
+
+  async function setSold(sold: boolean) {
+    if (!data || changingSold) return;
+    const isPosted = data.listings.some((l) => l.status === 'posted');
+    const onSites = data.listings.some((l) => l.status === 'posted' && l.platform !== 'facebook');
+    let soldPrice = data.item.sold_price_cad;
+
+    if (sold) {
+      const typed = window.prompt(
+        `Mark as sold${onSites ? ' and close it on eBay and FrugalXPress now' : ''}?\n\nSold price in CAD (or leave blank and add it later):`,
+        soldPrice !== null ? String(soldPrice) : ''
+      );
+      if (typed === null) return;
+      const clean = typed.replace(/[$,\s]/g, '');
+      soldPrice = clean ? Number(clean) : null;
+      if (soldPrice !== null && !(Number.isFinite(soldPrice) && soldPrice >= 0)) {
+        setError('Not marked sold: the price must be a number, like 110.');
+        return;
+      }
+    } else if (!window.confirm('Undo sold? Closed listings stay closed until you publish again.')) {
+      return;
+    }
+
+    setChangingSold(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/items/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          sold
+            ? { status: 'sold', sold_price_cad: soldPrice }
+            : { status: isPosted ? 'listed' : 'ready', sold_price_cad: null }
+        ),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(json.error ?? 'Could not change the status.');
+      }
+      // The sales check closes whatever is still live for a sold item.
+      let closeProblem: string | null = null;
+      if (sold && onSites) {
+        const check = await fetch('/api/sync', { method: 'POST' }).catch(() => null);
+        const json = (await check?.json().catch(() => null)) as {
+          last?: { payload?: { problems?: Array<{ id: string; message: string }> } };
+        } | null;
+        closeProblem = check?.ok
+          ? (json?.last?.payload?.problems?.find((p) => p.id === id)?.message ?? null)
+          : 'The other listings could not be closed yet. The hourly check will try again.';
+      }
+      await fetchDetail();
+      if (closeProblem) setError(`Marked sold. ${closeProblem}`);
+      else showToast(sold ? 'Marked as sold' : 'No longer marked as sold');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change the status.');
+    } finally {
+      setChangingSold(false);
     }
   }
 
@@ -412,7 +458,6 @@ export function ItemDetailView({ id }: { id: string }) {
           title: draft.title,
           description: draft.description,
           price_estimate_cad: Number.isFinite(priceNum) ? priceNum : null,
-          status: draft.status,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -736,18 +781,19 @@ export function ItemDetailView({ id }: { id: string }) {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">Status</label>
-                <select
-                  value={draftStatus}
-                  onChange={(e) => setDraftStatus(e.target.value as ItemStatus)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none"
-                >
-                  {STATUS_ORDER.map((s) => (
-                    <option key={s} value={s}>
-                      {STATUS_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
+                <p className="mb-1 text-[11px] font-medium text-slate-600">Status (updates by itself)</p>
+                <div className="flex items-center justify-between gap-2 py-1">
+                  <span className="text-sm font-semibold text-slate-900">{STATUS_LABELS[item.status]}</span>
+                  <button
+                    type="button"
+                    onClick={() => void setSold(item.status !== 'sold')}
+                    disabled={changingSold}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
+                  >
+                    {changingSold && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {item.status === 'sold' ? 'Undo sold' : 'Mark as sold'}
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-600">
@@ -771,7 +817,7 @@ export function ItemDetailView({ id }: { id: string }) {
                   type="number"
                   step="0.01"
                   min="0"
-                  placeholder={draftStatus === 'sold' ? 'Enter sold CAD' : 'When sold'}
+                  placeholder={item.status === 'sold' ? 'Enter sold CAD' : 'When sold'}
                   value={draftSoldPrice}
                   onChange={(e) => setDraftSoldPrice(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none"
@@ -1232,7 +1278,6 @@ export function ItemDetailView({ id }: { id: string }) {
                 title: listing.title,
                 description: listing.description,
                 price: listing.price_estimate_cad !== null ? String(listing.price_estimate_cad) : '',
-                status: listing.status,
               };
               // "_" keys are internal offer/product IDs, not buyer-facing specifics.
               const buyerSpecifics = Object.entries(listing.item_specifics).filter(
@@ -1327,26 +1372,10 @@ export function ItemDetailView({ id }: { id: string }) {
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">
-                        Listing Status
-                      </label>
-                      <select
-                        value={draft.status}
-                        onChange={(e) =>
-                          setListingDrafts((prev) => ({
-                            ...prev,
-                            [listing.id]: {
-                              ...draft,
-                              status: e.target.value as 'draft' | 'posted' | 'sold',
-                            },
-                          }))
-                        }
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none"
-                      >
-                        <option value="draft">Draft</option>
-                        <option value="posted">Posted</option>
-                        <option value="sold">Sold</option>
-                      </select>
+                      <p className="mb-1 text-xs font-semibold text-slate-700">Status</p>
+                      <p className="py-2 text-sm text-slate-900">
+                        {{ draft: 'Not posted', posted: 'Posted', sold: 'Sold' }[listing.status]}
+                      </p>
                     </div>
                   </div>
 
